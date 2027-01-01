@@ -460,6 +460,9 @@ Fixed values for `H`, `s` and both tags are in `crates/core/src/channel.rs`, che
 implementation. Those for the commitment, `info`, pictures and MAC are still missing: the library makes
 its own temporary keys.
 
+Sealed messages, which a third device can carry, are designed in [helper.md](helper.md), part A. They
+aren't part of this version.
+
 ## 11. Where the prototype differs
 
 The prototype was thrown together to try this protocol and isn't published.

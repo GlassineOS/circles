@@ -22,6 +22,7 @@ nobody who knows cryptography has reviewed it.
 | [The service and the app](docs/service.md) | how the two speak, and the format of a doodle |
 | [The tech stack](docs/tech-stack.md) | promises and their conditions, parts, doubts, questions for reviewers |
 | [What the prototype showed](docs/prototype.md) | results, and what isn't shown |
+| [Sealed messages and helpers](docs/helper.md) | a settled design that isn't built: messages for sleeping devices |
 | [The household step](docs/household.md) | notes for later, not a spec |
 
 [`trial/index.html`](trial/index.html) is a page to try the comparison of pictures in a browser. Its

@@ -2,8 +2,8 @@
 
 **Feature Branch**: `002-helper`
 **Created**: 2027-01-01
-**Status**: Draft. The maintainer decided the three open questions on 2027-01-01, see "Decided".
-No plan or code yet.
+**Status**: Design settled 2027-01-01 ([docs/helper.md](../../docs/helper.md)). **Not being built for
+now**, by the maintainer's decision.
 **Input**: "Does our protocol allow queueing and relaying messages across the network so that 2
 devices can communicate without ever talking directly? Delivered eventually, like in zigbee?"
 
@@ -126,7 +126,7 @@ no link is made, as between two screens.
   last 10 % of the storage. One sender gets at most a quarter of it.
 - **FR-103**: The person sees for whom something is kept and how much, and can delete it all.
 - **FR-104**: A helper only keeps messages between two accounts that are both linked to it and
-  both use it.
+  have both named each other there. Else it answers as if it were full.
 - **FR-105**: Being a helper never keeps a device awake. Circles says that a device which sleeps
   is of little use as one.
 - **FR-106**: A helper hands a message on only to the account it is for. There is one stop: it
@@ -161,7 +161,7 @@ no link is made, as between two screens.
 
 - **FR-107**: A person switches on for each link whether it is their helper. This is off at first.
 - **FR-108**: Two linked accounts tell each other their helpers at a direct meeting, in such a way
-  that only an account linked to the same helper learns which one it is.
+  that only an account that knows the same helper learns which one it is.
 - **FR-109**: A message goes to a helper only if the recipient isn't here, and the capability
   allows it. Something that may not arrive late never does (spec 001, FR-023).
 - **FR-110**: The sender keeps its own copy until it has the receipt or the recipient's own answer
@@ -178,13 +178,14 @@ no link is made, as between two screens.
 - **FR-114**: Only the recipient's device can open a sealed message. It knows then that it comes
   from the sender and is unchanged.
 - **FR-115**: Who steals the recipient's keys later can't open what had already been received.
-  What is still in the box then can be opened by them, and the help says so.
+  What is still in the box then can be opened by them, and what is sent through a helper until
+  the two next meet directly. The help says so. Backups leave these keys out.
 - **FR-116**: Sealing uses a published protocol in an existing, audited library. How it is put
   together with links is our own work, goes into [docs/protocol.md](../../docs/protocol.md)
   first, and is reviewed from outside before a release.
-- **FR-117**: When a device's home is put back from an older copy, sealed messages may become
-  unreadable, but never insecure without notice. The next direct meeting makes new keys, and the
-  messages arrive then.
+- **FR-117**: When a device's home is put back from an older copy, no two
+  messages are encrypted with the same key. Sealed messages may become unreadable. The next direct meeting makes new keys, and
+  the messages arrive then.
 - **FR-118**: Accounts linked before this feature can use it after one more direct meeting. They
   don't link again.
 
@@ -196,22 +197,12 @@ no link is made, as between two screens.
 - **FR-120**: Clara doesn't learn who else uses the helper.
 - **FR-121**: A hidden account (spec 001, FR-064) gives nothing to a helper and fetches nothing.
 
-## Proposal for the sealing, to be checked
+## Design
 
-**Olm**, the protocol Matrix uses between two devices, in vodozemac. Circles already depends on
-that library for linking. Each message has a key of its own, which is thrown away after use. Two
-linked accounts meet directly at least once, so they can start it there, and no server has to hand
-out keys.
-
-- A file is encrypted with a random key, and only that key goes into the Olm message.
-- vodozemac 0.12.0 keeps the keys of at most 40 skipped messages for each chain. A message that comes
-  after many later ones can't be opened then. It isn't lost: FR-110 covers it.
-- Open: what an older copy of a home does to the sender's side (FR-117). Using one message key
-  twice has to be ruled out, for example by new keys at every start of the service after a restore
-  that can be noticed, and whether it can always be noticed isn't known.
-
-Looked at and not proposed: sealing to the account's long-lived key (fails FR-115), and keys of our
-own making.
+Settled in [docs/helper.md](../../docs/helper.md), with what was tried and what an expert has to look
+at. In short: every message is sealed by itself, with a one-time key of the recipient and fresh
+temporary keys, by the first message of an Olm session. Nothing has to stay in step, so a device put
+back from an older copy never encrypts two messages with the same key. Receipts bring new one-time keys along.
 
 ## Device scope and risk
 
