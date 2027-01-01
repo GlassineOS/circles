@@ -5,11 +5,13 @@ use circles_core::cbor::{message, Value};
 use circles_core::link::Peer;
 use circles_core::store::{Cap, Ring, Store};
 use circles_core::talk::Talk;
-use circles_core::{random, Keys, Res};
-use std::collections::VecDeque;
+use circles_core::{random, Keys};
+
+mod common;
+use common::talk;
 
 fn cap(id: &str, least: u64, most: u64, keep: u32, on: bool) -> Cap {
-    Cap { id: id.into(), major: 1, least, most, days: 30, keep, on }
+    Cap { id: id.into(), major: 1, least, most, days: 30, keep, on, file: false, ask: false }
 }
 fn caps() -> Vec<Cap> {
     vec![cap("test.any", 1, 1 << 20, 1000, true), cap("test.few", 1, 100, 3, true), cap("test.off", 1, 100, 9, false)]
@@ -18,33 +20,6 @@ fn store(caps: Vec<Cap>) -> (Store, i64) {
     let s = Store::in_memory(caps).unwrap();
     let id = s.add_link(&Peer { name: "Lena".into(), key: Keys::new().public }, Ring::Friend).unwrap().unwrap();
     (s, id)
-}
-
-/// One conversation. `cut`: the connection ends after so many frames.
-fn talk(a: (&Store, i64), b: (&Store, i64), cut: Option<u32>) -> Res<u32> {
-    let (mut x, out) = Talk::new(a.0, a.1, true)?;
-    let (mut y, _) = Talk::new(b.0, b.1, false)?;
-    let (mut to_y, mut to_x) = (VecDeque::from(out), VecDeque::new());
-    let mut n = 0;
-    while !(x.over() && y.over()) {
-        if cut == Some(n) {
-            return Err("cut".into());
-        }
-        // in any order
-        let left = random::<1>()[0] & 1 == 0;
-        if let Some(f) = if left { to_y.pop_front() } else { None } {
-            assert!(f.len() < 65_000);
-            to_x.extend(y.read(b.0, &f)?);
-        } else if let Some(f) = to_x.pop_front() {
-            to_y.extend(x.read(a.0, &f)?);
-        } else if to_y.is_empty() {
-            return Err("both wait".into());
-        } else {
-            continue;
-        }
-        n += 1;
-    }
-    Ok(n)
 }
 
 #[test]

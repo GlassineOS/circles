@@ -9,6 +9,7 @@ use glassine_circles_app::doodle::Grey;
 use glassine_circles_app::link::Msg;
 use glassine_circles_app::model::{Device, Model};
 use glassine_circles_app::paint::{metrics, paint, UiMeasure};
+use glassine_circles_app::pick::Entry;
 use glassine_circles_app::screens::{build, Frame};
 use glassine_circles_app::ui::{damage, Action, Rect, Scene, Shape};
 use glassine_circles_app::{pictures, text};
@@ -51,7 +52,7 @@ fn german() {
 
 fn link(id: &str, name: &str, more: Value) -> Value {
     let mut l = json!({"id": id, "name": name, "shown": name, "ring": "friend", "active": true,
-                       "here": false, "new": false, "caps": {"org.glassine.Doodle": true}, "waiting": 0});
+                       "here": false, "new": false, "caps": {"org.glassine.Doodle": true, "org.glassine.File": true}, "waiting": 0});
     for (k, v) in more.as_object().unwrap() {
         l[k] = v.clone();
     }
@@ -69,9 +70,20 @@ fn full(name: &str) -> Value {
     "add": null,
     "doodles": (0..7).map(|i| json!({"id": format!("d{i}"), "link": "a1", "secs": i * 4000, "seen": i > 1}))
         .collect::<Vec<_>>(),
+    "folder": "Downloads",
+    "files": [
+        {"id": "i1", "link": "a1", "secs": 5, "state": "asks", "name": "Ferienbilder.zip", "size": 120_000_000, "have": 0},
+        {"id": "i2", "link": "a1", "secs": 5, "state": "coming", "name": "Roman.epub", "size": 1_000_000, "have": 400_000, "moving": true},
+        {"id": "i3", "link": "b2", "secs": 5, "state": "coming", "name": "Notes.pdf", "size": 1_000_000, "have": 0},
+        {"id": "i4", "link": "b2", "secs": 5, "state": "here", "name": "Rezept.txt", "size": 800},
+    ],
     "outbox": [
         {"id": "o1", "link": "a1", "cap": "org.glassine.Doodle", "secs": 30, "state": "waiting"},
         {"id": "o2", "link": "a1", "cap": "org.glassine.Doodle", "secs": 300, "state": "delivered"},
+        {"id": "f1", "link": "a1", "cap": "org.glassine.File", "secs": 60, "state": "asked", "name": "A book.epub", "size": 2_300_000},
+        {"id": "f2", "link": "a1", "cap": "org.glassine.File", "secs": 60, "state": "waiting", "name": "Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichenverordnung.pdf", "size": 90_000_000, "have": 40_000_000},
+        {"id": "f3", "link": "a1", "cap": "org.glassine.File", "secs": 60, "state": "refused", "why": "no-room", "name": "Film.mkv", "size": 9_000_000_000u64},
+        {"id": "f4", "link": "b2", "cap": "org.glassine.File", "secs": 60, "state": "delivered", "name": "a.txt", "size": 9},
         {"id": "o3", "link": "b2", "cap": "org.glassine.Doodle", "secs": 9000, "state": "ended"},
     ]})
 }
@@ -183,6 +195,27 @@ fn pages() -> Vec<(&'static str, Model)> {
     let mut m = model(full("Lena"));
     m.act(Action::Person("a1".into()));
     l.push(("person", m));
+    for (name, s) in [("status", full("Lena")), ("status-empty", json!({"links": []}))] {
+        let mut m = model(s);
+        m.act(Action::OpenStatus);
+        l.push((name, m));
+    }
+    for (name, n) in [("pick", 12), ("pick-empty", 0)] {
+        let mut m = model(full("Lena"));
+        m.act(Action::PickFor("a1".into()));
+        m.pick.open("/nowhere/Books".as_ref());
+        m.pick.closed = false;
+        m.pick.entries = (0..n)
+            .map(|i| Entry {
+                name: if i == 4 { format!("{}.epub", "Long name ".repeat(12)) } else { format!("Entry {i}") },
+                path: i.to_string(),
+                size: (i > 1).then_some(i * 1_234_567),
+            })
+            .collect();
+        m.act(Action::Mark("3".into()));
+        m.act(Action::Mark("4".into()));
+        l.push((name, m));
+    }
     let mut m = model(full(LONG));
     m.act(Action::Person("a1".into()));
     m.act(Action::Remove);

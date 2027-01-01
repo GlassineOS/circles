@@ -9,8 +9,24 @@ msgid "Sent."
 msgstr "Gesendet."
 
 #: crates/app/src/model.rs
+msgid "There isn't enough room on this device."
+msgstr "Auf diesem Gerät ist nicht genug Platz."
+
+#: crates/app/src/model.rs
 msgid "Too much is waiting already. Withdraw something, then send again."
 msgstr "Es wartet schon zu viel. Zieh etwas zurück und sende dann noch einmal."
+
+#: crates/app/src/model.rs
+msgid "One of the files is gone or can't be read. Nothing was sent."
+msgstr "Eine der Dateien ist weg oder nicht lesbar. Es wurde nichts gesendet."
+
+#: crates/app/src/model.rs
+msgid "That couldn't be sent."
+msgstr "Das konnte nicht gesendet werden."
+
+#: crates/app/src/model.rs
+msgid "That didn't work."
+msgstr "Das hat nicht geklappt."
 
 #: crates/app/src/model.rs
 msgid "That couldn't be sent. Your drawing is still here."
@@ -264,7 +280,7 @@ msgstr "Anker"
 msgid "Headphones"
 msgstr "Kopf­hörer"
 
-#: crates/app/src/pictures.rs
+#: crates/app/src/pictures.rs crates/app/src/screens/files.rs
 msgid "Folder"
 msgstr "Ordner"
 
@@ -276,7 +292,7 @@ msgstr "Steck­nadel"
 msgid "Add someone"
 msgstr "Jemanden hinzufügen"
 
-#: crates/app/src/screens/add.rs crates/app/src/screens/doodles.rs
+#: crates/app/src/screens/add.rs crates/app/src/screens/doodles.rs crates/app/src/screens/files.rs
 msgid "One moment…"
 msgstr "Einen Moment…"
 
@@ -460,7 +476,7 @@ msgstr "Rück­gängig"
 msgid "Clear"
 msgstr "Leeren"
 
-#: crates/app/src/screens/draw.rs
+#: crates/app/src/screens/draw.rs crates/app/src/screens/files.rs
 msgid "Send"
 msgstr "Senden"
 
@@ -472,33 +488,29 @@ msgstr "Noch kann niemand eine Zeichnung bekommen. Füge zuerst jemanden hinzu. 
 msgid "Send to"
 msgstr "Senden an"
 
-#: crates/app/src/screens/home.rs
-msgid "Delivered to {name}."
-msgstr "An {name} zugestellt."
+#: crates/app/src/screens/files.rs
+msgid "Folder: {name}"
+msgstr "Ordner: {name}"
 
-#: crates/app/src/screens/home.rs
-msgid "{n} doodles delivered to {name}."
-msgstr "{n} Zeichnungen an {name} zugestellt."
+#: crates/app/src/screens/files.rs
+msgid "One folder up"
+msgstr "Ein Ordner höher"
 
-#: crates/app/src/screens/home.rs
-msgid "{name} didn't accept a doodle."
-msgstr "{name} hat eine Zeichnung nicht angenommen."
+#: crates/app/src/screens/files.rs
+msgid "This folder can't be opened."
+msgstr "Dieser Ordner lässt sich nicht öffnen."
 
-#: crates/app/src/screens/home.rs
-msgid "{name} didn't accept {n} doodles."
-msgstr "{name} hat {n} Zeichnungen nicht angenommen."
+#: crates/app/src/screens/files.rs
+msgid "Nothing in here."
+msgstr "Hier ist nichts."
 
-#: crates/app/src/screens/home.rs
-msgid "A doodle for {name} waited too long and was dropped. It may have arrived."
-msgstr "Eine Zeichnung für {name} hat zu lange gewartet und wurde verworfen. Vielleicht ist sie angekommen."
+#: crates/app/src/screens/files.rs
+msgid "Send {n} files"
+msgstr "{n} Dateien senden"
 
-#: crates/app/src/screens/home.rs
-msgid "{n} doodles for {name} waited too long and were dropped. They may have arrived."
-msgstr "{n} Zeichnungen für {name} haben zu lange gewartet und wurden verworfen. Vielleicht sind sie angekommen."
-
-#: crates/app/src/screens/home.rs
-msgid "{name} will get this when you're next on the same Wi-Fi"
-msgstr "{name} bekommt das, sobald ihr wieder im selben WLAN seid"
+#: crates/app/src/screens/files.rs
+msgid "Files for {name}"
+msgstr "Dateien für {name}"
 
 #: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
 msgid "Here"
@@ -512,7 +524,7 @@ msgstr "Neu"
 msgid "Waiting for {name} to confirm"
 msgstr "Warte auf die Bestätigung von {name}"
 
-#: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+#: crates/app/src/screens/home.rs crates/app/src/screens/status.rs
 msgid "Withdraw"
 msgstr "Zurückziehen"
 
@@ -537,12 +549,16 @@ msgid "This device has new keys, so earlier connections are gone. Add your peopl
 msgstr "Dieses Gerät hat neue Schlüssel, frühere Verbindungen sind weg. Füge deine Leute neu hinzu."
 
 #: crates/app/src/screens/home.rs
-msgid "OK"
-msgstr "OK"
+msgid "Connect with someone who sits next to you. Then you can send each other doodles and files. Start with “Add someone” on both devices."
+msgstr "Verbinde dich mit jemandem neben dir. Dann könnt ihr euch Zeichnungen und Dateien schicken. Tippt dafür beide auf „Jemanden hinzufügen“."
+
+#: crates/app/src/screens/home.rs crates/app/src/screens/status.rs
+msgid "Status"
+msgstr "Status"
 
 #: crates/app/src/screens/home.rs
-msgid "Connect with someone who sits next to you. Then you can send each other doodles. Start with “Add someone” on both devices."
-msgstr "Verbinde dich mit jemandem, der neben dir sitzt. Dann könnt ihr euch Zeichnungen schicken. Beginnt auf beiden Geräten mit „Jemanden hinzufügen“."
+msgid "Status ({n})"
+msgstr "Status ({n})"
 
 #: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
 msgid "Draw a doodle"
@@ -609,6 +625,18 @@ msgid "Calls themselves {name}"
 msgstr "Nennt sich {name}"
 
 #: crates/app/src/screens/person.rs
+msgid "Files: off"
+msgstr "Dateien: aus"
+
+#: crates/app/src/screens/person.rs
+msgid "Files: on"
+msgstr "Dateien: an"
+
+#: crates/app/src/screens/person.rs
+msgid "Files: on. You are asked about each one."
+msgstr "Dateien: an. Du wirst bei jeder gefragt."
+
+#: crates/app/src/screens/person.rs
 msgid "Doodles: on"
 msgstr "Zeichnungen: an"
 
@@ -625,8 +653,8 @@ msgid "Turn on"
 msgstr "Einschalten"
 
 #: crates/app/src/screens/person.rs
-msgid "A doodle, {when}"
-msgstr "Eine Zeichnung, {when}"
+msgid "Send a file"
+msgstr "Datei senden"
 
 #: crates/app/src/screens/person.rs
 msgid "Rename"
@@ -651,6 +679,90 @@ msgstr "Speichern"
 #: crates/app/src/screens/person.rs
 msgid "Use their name"
 msgstr "Selbstgewählten Namen nehmen"
+
+#: crates/app/src/screens/status.rs
+msgid "“{name}” ({size})"
+msgstr "„{name}“ ({size})"
+
+#: crates/app/src/screens/status.rs
+msgid "On its way: {n} %"
+msgstr "Unterwegs: {n} %"
+
+#: crates/app/src/screens/status.rs
+msgid "{name} is asked whether to take it"
+msgstr "{name} wird gefragt, ob die Datei kommen darf"
+
+#: crates/app/src/screens/status.rs
+msgid "“{file}” was delivered to {name}."
+msgstr "„{file}“ ist bei {name} angekommen."
+
+#: crates/app/src/screens/status.rs
+msgid "“{file}” wasn't sent: there isn't enough room on the device of {name}."
+msgstr "„{file}“ wurde nicht gesendet: Auf dem Gerät von {name} ist nicht genug Platz."
+
+#: crates/app/src/screens/status.rs
+msgid "{name} didn't accept “{file}”."
+msgstr "{name} hat „{file}“ nicht angenommen."
+
+#: crates/app/src/screens/status.rs
+msgid "“{file}” for {name} waited too long and was dropped. It may have arrived."
+msgstr "„{file}“ für {name} hat zu lange gewartet und wurde verworfen. Vielleicht ist die Datei doch angekommen."
+
+#: crates/app/src/screens/status.rs
+msgid "A doodle was delivered to {name}."
+msgstr "Eine Zeichnung ist bei {name} angekommen."
+
+#: crates/app/src/screens/status.rs
+msgid "{name} didn't accept a doodle."
+msgstr "{name} hat eine Zeichnung nicht angenommen."
+
+#: crates/app/src/screens/status.rs
+msgid "A doodle for {name} waited too long and was dropped. It may have arrived."
+msgstr "Eine Zeichnung für {name} hat zu lange gewartet und wurde verworfen. Vielleicht ist sie angekommen."
+
+#: crates/app/src/screens/status.rs
+msgid "{name} will get this when you're next on the same Wi-Fi"
+msgstr "{name} bekommt das, sobald ihr wieder im selben WLAN seid"
+
+#: crates/app/src/screens/status.rs
+msgid "A doodle, {when}"
+msgstr "Eine Zeichnung, {when}"
+
+#: crates/app/src/screens/status.rs
+msgid "{name} wants to send you a file:"
+msgstr "{name} möchte dir eine Datei schicken:"
+
+#: crates/app/src/screens/status.rs
+msgid "Accept"
+msgstr "Annehmen"
+
+#: crates/app/src/screens/status.rs
+msgid "Decline"
+msgstr "Ablehnen"
+
+#: crates/app/src/screens/status.rs
+msgid "A file from {name} is on its way: {n} %"
+msgstr "Eine Datei von {name} ist unterwegs: {n} %"
+
+#: crates/app/src/screens/status.rs
+msgid "A file from {name} comes when you're next on the same Wi-Fi:"
+msgstr "Eine Datei von {name} kommt, sobald ihr wieder im selben WLAN seid:"
+
+#: crates/app/src/screens/status.rs
+msgid "Stop"
+msgstr "Abbrechen"
+
+#: crates/app/src/screens/status.rs
+msgid "“{file}” from {name} is in your folder “{folder}”."
+msgstr "„{file}“ von {name} ist in deinem Ordner „{folder}“."
+
+#: crates/app/src/screens/status.rs
+msgid "Nothing was sent or received lately."
+msgstr "In letzter Zeit wurde nichts gesendet oder empfangen."
+
+#: crates/app/src/screens/status.rs
+msgid "Clear the list"
+msgstr "Liste leeren"
 
 #: crates/app/src/state.rs
 msgid "Someone"

@@ -12,6 +12,7 @@ mod sandbox;
 mod ui;
 mod wire;
 
+use circles_core::files::Ready;
 use circles_core::store::{Cap, Store};
 use circles_core::{err, Res};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -26,14 +27,40 @@ pub enum Ev {
     /// a line of the outside process of linking, with its number
     Outside(u64, String),
     Changed,
-    /// something from this link is in the inbox
-    Arrived(i64),
+    /// Something from this link is in the inbox, or (true) a file is asked about: its capability.
+    Arrived(i64, String, bool),
+    /// the copies for `file-send` are made: whose command it was, for which links, and what they are called
+    Copied(u64, serde_json::Value, Vec<i64>, Res<Vec<(String, Ready)>>),
 }
 
 pub const DOODLE: &str = "org.glassine.Doodle";
+pub const FILE: &str = "org.glassine.File";
 
 fn caps() -> Vec<Cap> {
-    vec![Cap { id: DOODLE.into(), major: 1, least: 524_288, most: 524_288, days: 30, keep: 200, on: true }]
+    let c = |id: &str, least, most, keep, file| Cap {
+        id: id.into(),
+        major: 1,
+        least,
+        most,
+        days: 30,
+        keep,
+        on: true,
+        file,
+        ask: file,
+    };
+    vec![c(DOODLE, 524_288, 524_288, 200, false), c(FILE, 0, 1 << 40, 100, true)]
+}
+
+/// The person's folder for what they download, as their desktop has it.
+fn downloads() -> Res<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?);
+    let set = std::fs::read_to_string(folder("XDG_CONFIG_HOME", ".config")?.join("user-dirs.dirs")).unwrap_or_default();
+    let set = set.lines().find_map(|l| l.trim().strip_prefix("XDG_DOWNLOAD_DIR=")).map(|v| v.trim_matches('"'));
+    Ok(match set {
+        Some(v) if v.starts_with("$HOME/") => home.join(&v[6..]),
+        Some(v) if v.starts_with('/') => v.into(),
+        _ => home.join("Downloads"),
+    })
 }
 
 /// A folder that only this account can enter.
@@ -60,9 +87,11 @@ fn run() -> Res<()> {
     let Some(socket) = ui::listen(&at.join("socket"))? else { return Ok(()) }; // it runs already
     let data = folder("XDG_DATA_HOME", ".local/share")?.join("glassine-circles");
     private(&data)?;
-    let store = Store::open(&data.join("store.db"), caps())?;
+    let (out, into) = (data.join("out"), downloads()?);
+    private(&out)?;
+    let store = Store::open(&data.join("store.db"), caps())?.with_files(out.clone(), into.clone())?;
     store.drop_unconfirmed(None)?;
-    ui::serve(socket, store)
+    ui::serve(socket, store, out, into)
 }
 
 fn main() {

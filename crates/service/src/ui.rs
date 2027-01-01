@@ -4,8 +4,9 @@
 use crate::adding::Adding;
 use crate::near::since_start;
 use crate::node::Node;
-use crate::{notify, Ev, DOODLE};
+use crate::{notify, Ev, DOODLE, FILE};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use circles_core::files::{copy, Ready};
 use circles_core::link::Peer;
 use circles_core::store::{id_name, now, Id, Link, Ring, Store};
 use circles_core::{err, unhex, Res};
@@ -14,7 +15,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,6 +23,16 @@ use std::time::{Duration, Instant};
 const LINE: u64 = 2 << 20;
 const BETWEEN: Duration = Duration::from_millis(200);
 const WEEK: i64 = 7 * 86_400;
+/// at once
+const MOST_FILES: usize = 100;
+
+/// How a command ended.
+enum Done {
+    Yes,
+    Doodle(String),
+    /// the answer comes when it is done
+    Later,
+}
 
 /// `None`: another one answers there.
 pub fn listen(at: &Path) -> Res<Option<UnixListener>> {
@@ -75,7 +86,10 @@ struct Ui {
     /// links that wait for the other person, and until when
     waiting: Vec<(i64, Instant)>,
     wait: Duration,
-    tell: Sender<String>,
+    tell: Sender<(String, notify::What)>,
+    /// where copies of sent files are, and where received ones go
+    out: PathBuf,
+    into: PathBuf,
 }
 
 /// For tests: seconds for a turn and for an unconfirmed link, as `GLASSINE_CIRCLES_TEST=turn,wait`.
@@ -86,14 +100,14 @@ fn times() -> (Duration, Duration) {
     (next(900), next(300))
 }
 
-pub fn serve(socket: UnixListener, store: Store) -> Res<()> {
+pub fn serve(socket: UnixListener, store: Store, out: PathBuf, into: PathBuf) -> Res<()> {
     let (ev, rx) = channel();
     let (turn, wait) = times();
     let node = Node::start(store, ev.clone(), turn)?;
     let e = ev.clone();
     std::thread::spawn(move || clients(socket, e));
-    let mut ui =
-        Ui { node, ev, clients: HashMap::new(), add: None, runs: 0, waiting: vec![], wait, tell: notify::start() };
+    let (clients, tell) = (HashMap::new(), notify::start());
+    let mut ui = Ui { node, ev, clients, add: None, runs: 0, waiting: vec![], wait, tell, out, into };
     let (mut dirty, mut sent) = (false, Instant::now() - BETWEEN);
     let mut aged = since_start();
     loop {
@@ -142,11 +156,20 @@ impl Ui {
                 }
             }
             Ev::Changed => {}
-            Ev::Arrived(link) => {
+            Ev::Arrived(link, cap, asked) => {
                 let l = self.node.store().link(link);
+                let what = match (cap == DOODLE, asked) {
+                    (true, _) => notify::What::Doodle,
+                    (_, false) => notify::What::File,
+                    _ => notify::What::Question,
+                };
                 if let Ok(Some(l)) = l {
-                    let _ = self.tell.send(l.own_name.unwrap_or(l.name));
+                    let _ = self.tell.send((l.own_name.unwrap_or(l.name), what));
                 }
+            }
+            Ev::Copied(client, n, links, files) => {
+                let r = files.and_then(|f| self.send_files(&links, &f));
+                self.say(client, r.map_or_else(|e| json!({"error": n, "why": e}), |_| json!({"ok": n})));
             }
         }
         true
@@ -200,48 +223,96 @@ impl Ui {
         let (name, here) = (self.name()?, self.node.here());
         let s = self.node.store();
         let t = now();
-        let mut links = vec![];
+        let (mut links, outbox) = (vec![], s.outbox()?);
         for l in s.links()? {
             let Link { id, name, own_name, ring, active, made, .. } = l;
             let young = ring == Ring::Me && (0..WEEK).contains(&(t - made));
             let shown = own_name.as_ref().unwrap_or(&name);
             links.push(json!({
                 "id": id.to_string(), "name": name, "shown": shown, "ring": ring.name(), "active": active,
-                "here": here.contains(&id), "new": young, "caps": {DOODLE: s.is_on(id, DOODLE)?},
-                "waiting": s.waiting(id)?,
+                "here": here.contains(&id), "new": young, "caps": {DOODLE: s.is_on(id, DOODLE)?, FILE: s.is_on(id, FILE)?},
+                "waiting": outbox.iter().filter(|m| m.link == id && m.state == "waiting" && !m.asked).count(),
             }));
         }
         let ago = |made: i64| (t - made).max(0);
-        let got: Vec<_> = s
-            .inbox()?
+        let inbox = s.inbox()?;
+        let got: Vec<_> = inbox
             .iter()
+            .filter(|r| r.cap == DOODLE)
             .map(|r| json!({"id": id_name(r.link, &r.id), "link": r.link.to_string(), "secs": ago(r.made), "seen": r.seen}))
             .collect();
-        let sent: Vec<_> = s
-            .outbox()?
+        let mut files: Vec<_> = s
+            .coming()?
+            .iter()
+            .map(|c| {
+                let state = if c.accepted { "coming" } else { "asks" };
+                json!({"id": id_name(c.link, &c.id), "link": c.link.to_string(), "secs": ago(c.made), "state": state,
+                    "name": c.name, "size": c.len, "have": c.have, "moving": c.moving})
+            })
+            .collect();
+        for r in inbox.iter().filter(|r| r.cap == FILE) {
+            let name = String::from_utf8_lossy(&s.content(r.link, &r.id)?.unwrap_or_default()).into_owned();
+            files.push(json!({"id": id_name(r.link, &r.id), "link": r.link.to_string(), "secs": ago(r.made),
+                "state": "here", "name": name, "size": r.len}));
+        }
+        let sent: Vec<_> = outbox
             .iter()
             .map(|m| {
                 let id = circles_core::hex(&m.id);
-                json!({"id": id, "link": m.link.to_string(), "cap": m.cap, "secs": ago(m.made), "state": m.state})
+                let state = if m.asked { "asked" } else { &m.state };
+                json!({"id": id, "link": m.link.to_string(), "cap": m.cap, "secs": ago(m.made), "state": state,
+                    "name": m.name, "size": m.len, "why": m.why, "have": m.moved})
             })
             .collect();
         Ok(json!({
             "v": 1, "me": {"name": name, "hidden": s.hidden()?, "new_keys": false}, "links": links,
             "add": self.add.as_ref().map(Adding::state), "doodles": got, "outbox": sent,
+            "files": files, "folder": self.into.file_name().map(|n| n.to_string_lossy()),
         }))
     }
 
     fn line(&mut self, client: u64, l: &str) {
         let Ok(c) = serde_json::from_str::<Value>(l) else { return };
         let n = c["n"].clone();
-        let answer = match self.command(&c) {
-            Ok(Some(data)) => json!({"doodle": n, "data": data}),
-            Ok(None) => json!({"ok": n}),
+        let answer = match self.command(client, &c) {
+            Ok(Done::Yes) => json!({"ok": n}),
+            Ok(Done::Doodle(data)) => json!({"doodle": n, "data": data}),
+            Ok(Done::Later) => return,
             Err(e) => json!({"error": n, "why": e}),
         };
+        self.say(client, answer);
+    }
+
+    fn say(&mut self, client: u64, answer: Value) {
         if let Some(s) = self.clients.get_mut(&client) {
             let _ = s.write_all(format!("{answer}\n").as_bytes());
         }
+    }
+
+    /// Who something is for: linked accounts that confirmed.
+    fn takers(&self, c: &Value) -> Res<Vec<i64>> {
+        let to: Option<Vec<i64>> =
+            c["links"].as_array().and_then(|v| v.iter().map(|x| x.as_str()?.parse().ok()).collect());
+        let to = to.filter(|v| !v.is_empty()).ok_or("no links")?;
+        let s = self.node.store();
+        for &l in &to {
+            if !s.link(l)?.is_some_and(|l| l.active) {
+                return Err("no such link".into());
+            }
+        }
+        Ok(to)
+    }
+
+    fn send_files(&self, links: &[i64], files: &[(String, Ready)]) -> Res<()> {
+        let s = self.node.store();
+        for &l in links {
+            for (name, copy) in files {
+                s.send_file(l, FILE, name, copy)?;
+            }
+        }
+        drop(s);
+        links.iter().for_each(|l| self.node.ring(*l, false));
+        Ok(())
     }
 
     fn adding(&mut self) -> Res<&mut Adding> {
@@ -256,7 +327,7 @@ impl Ui {
         Ok(())
     }
 
-    fn command(&mut self, c: &Value) -> Res<Option<String>> {
+    fn command(&mut self, client: u64, c: &Value) -> Res<Done> {
         let text = |k: &str| c[k].as_str().ok_or_else(|| format!("no {k}"));
         let flag = |k: &str| c[k].as_bool().ok_or_else(|| format!("no {k}"));
         let small = |k: &str| text(k)?.parse::<u32>().map_err(err);
@@ -314,28 +385,49 @@ impl Ui {
             }
             "doodle-send" => {
                 let data = B64.decode(text("data")?).map_err(err)?;
-                let to: Option<Vec<i64>> =
-                    c["links"].as_array().and_then(|v| v.iter().map(|x| x.as_str()?.parse().ok()).collect());
-                let to = to.filter(|v| !v.is_empty()).ok_or("no links")?;
-                let s = self.node.store();
+                let to = self.takers(c)?;
                 for &l in &to {
-                    if !s.link(l)?.is_some_and(|l| l.active) {
-                        return Err("no such link".into());
-                    }
-                    s.send(l, DOODLE, &data)?;
+                    self.node.store().send(l, DOODLE, &data)?;
                 }
-                drop(s);
                 to.iter().for_each(|l| self.node.ring(*l, false));
+            }
+            "file-send" => {
+                let to = self.takers(c)?;
+                let paths: Option<Vec<PathBuf>> =
+                    c["paths"].as_array().and_then(|v| v.iter().map(|x| Some(x.as_str()?.into())).collect());
+                let paths = paths.filter(|p| (1..=MOST_FILES).contains(&p.len())).ok_or("no paths")?;
+                let (ev, out, n) = (self.ev.clone(), self.out.clone(), c["n"].clone());
+                // a copy can take long, and everything else goes on meanwhile
+                std::thread::spawn(move || {
+                    let one = |p: PathBuf| {
+                        let name = p.file_name().ok_or("no-file")?.to_string_lossy().into_owned();
+                        Ok((name, copy(&out, &p)?))
+                    };
+                    let files = paths.into_iter().map(one).collect();
+                    let _ = ev.send(Ev::Copied(client, n, to, files));
+                });
+                return Ok(Done::Later);
+            }
+            "file-accept" => {
+                let (l, i) = got()?;
+                self.node.store().answer(l, &i, true)?;
+                self.node.ring(l, false);
+            }
+            "file-decline" => {
+                let (l, i) = got()?;
+                self.node.store().refuse(l, &i)?;
+                self.node.ring(l, false);
             }
             "doodle-get" => {
                 let (l, i) = got()?;
-                return Ok(Some(B64.encode(self.node.store().content(l, &i)?.ok_or("gone")?)));
+                return Ok(Done::Doodle(B64.encode(self.node.store().content(l, &i)?.ok_or("gone")?)));
             }
             "doodle-seen" => {
                 let (l, i) = got()?;
                 self.node.store().mark_seen(l, &i)?;
             }
-            "doodle-delete" => {
+            // of a file this forgets that it came, and leaves it where it is
+            "doodle-delete" | "file-forget" => {
                 let (l, i) = got()?;
                 self.node.store().delete(l, &i)?;
             }
@@ -343,7 +435,7 @@ impl Ui {
             "outbox-clear" => self.node.store().forget_outcomes(true)?,
             _ => return Err("no such command".into()),
         }
-        Ok(None)
+        Ok(Done::Yes)
     }
 }
 

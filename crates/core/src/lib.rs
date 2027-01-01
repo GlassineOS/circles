@@ -3,11 +3,13 @@
 //! connection, so a test can cut, change and repeat everything at every step.
 //!
 //! `link` makes a link between two accounts, `channel` lets linked accounts recognise each other,
-//! `cbor` is the strict encoding, `store` keeps links and messages, and `talk` is one conversation.
+//! `cbor` is the strict encoding, `store` keeps links and messages, `files` the
+//! content that is a file, and `talk` is one conversation.
 #![forbid(unsafe_code)]
 
 pub mod cbor;
 pub mod channel;
+pub mod files;
 pub mod link;
 pub mod store;
 pub mod talk;

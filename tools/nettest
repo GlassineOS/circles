@@ -9,6 +9,7 @@ import base64, concurrent.futures, json, os, secrets, shutil, socket, subprocess
 IMAGE = os.environ.get("CIRCLES_IMAGE", "circles-dev")
 MOUNTS = []
 DOODLE = "org.glassine.Doodle"
+FILE = "org.glassine.File"
 STRANGER = r'''
 import os, random, socket, struct, sys, time
 g = ("224.0.0.251", 5353); s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, 17)
@@ -242,6 +243,60 @@ def test_link(net, say):
     first.do("add-tap", taps=p)
     a.stage("confirm"), a.do("add-confirm", ring="me")
     assert a.stage("failed")["why"] == "same" and len(a.state["links"]) == 1
+
+
+def test_files(net, say):
+    a, b = Person(net, "Clara", 30), Person(net, "Lena", 30)
+    link(a, b)
+    at = lambda x, *p: os.path.join(net.dir, x.name.lower(), *p)
+
+    def send(x, name, data, **k):
+        open(at(x, name), "wb").write(data)
+        return x.do("file-send", links=[x.link()["id"]], paths=["/d/" + name], **k)
+    small, big = os.urandom(70_000), os.urandom(1 << 20) * 40
+    send(a, "book.epub", small), send(a, "no.txt", b"no")
+    b.until("two questions", lambda s: [f["state"] for f in s["files"]] == ["asks"] * 2)
+    a.until("both are asked about", lambda s: [o["state"] for o in s["outbox"]] == ["asked"] * 2 and s["links"][0]["waiting"] == 0)
+    assert not os.path.exists(at(b, "Downloads")) or not os.listdir(at(b, "Downloads"))
+    q = {f["name"]: f["id"] for f in b.state["files"]}
+    a.stop()  # she answers while the other sleeps
+    b.do("file-accept", id=q["book.epub"]), b.do("file-decline", id=q["no.txt"])
+    b.do("file-accept", fail=True, id=q["no.txt"])
+    a.start()
+    b.until("the file", lambda s: [f["state"] for f in s["files"]] == ["here"], 40)
+    a.until("how it went", lambda s: {(o["name"], o["state"], o["why"]) for o in s["outbox"]} == {("book.epub", "delivered", None), ("no.txt", "refused", "declined")})
+    assert open(at(b, "Downloads", "book.epub"), "rb").read() == small and os.listdir(at(b, "Downloads")) == ["book.epub"]
+    b.do("file-forget", id=b.state["files"][0]["id"])
+    b.until("forgotten, but there", lambda s: not s["files"] and os.path.exists(at(b, "Downloads", "book.epub")))
+    send(a, "gone", b""), os.remove(at(a, "gone"))
+    assert a.do("file-send", fail=True, links=[a.link()["id"]], paths=["/d/gone"])["why"] == "no-file"
+    b.until("the empty one", lambda s: s["files"])
+    b.do("file-decline", id=b.state["files"][0]["id"])
+    send(a, "film.mkv", big)
+    b.do("file-accept", id=b.until("the big one", lambda s: next((f["id"] for f in s["files"] if f["name"] == "film.mkv"), None)))
+    t, cuts = time.time(), 0
+    while os.path.getsize(p[0]) < len(big) * (cuts + 1) // 4 if (p := [e.path for e in os.scandir(at(b, "Downloads")) if e.name.endswith(".part")]) else cuts < 1:
+        time.sleep(.01)
+    for x in (b, a):
+        x.stop(), x.start()
+        cuts += 1
+        time.sleep(1)
+    b.until("the big file", lambda s: any(f["state"] == "here" for f in s["files"]), 60)
+    assert open(at(b, "Downloads", "film.mkv"), "rb").read() == big and len(os.listdir(at(b, "Downloads"))) == 2
+    say(f"40 MiB in {time.time() - t:.1f} s, with both services killed on the way")
+    c, d = Person(net, "Jonas"), Person(net, "Mira")
+    for x in (a, b):
+        x.stop()
+    link(c, d, ("me", "me"))
+    t = time.time()
+    send(c, "big.bin", big)
+    time.sleep(.3)
+    y = c.draw()
+    d.until("without a question", lambda s: [f["state"] for f in s["files"]] == ["here"], 60)
+    say(f"40 MiB to another device of one's own: {time.time() - t:.1f} s (a debug build)")
+    d.has([y])
+    c.until("nothing waits", lambda s: all(o["state"] == "delivered" for o in s["outbox"]))
+    assert not os.listdir(at(c, ".local/share/glassine-circles/out"))
 
 
 def test_crossed(net, say):

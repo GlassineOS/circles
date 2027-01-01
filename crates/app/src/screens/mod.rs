@@ -4,8 +4,10 @@
 mod add;
 mod doodles;
 mod draw;
+mod files;
 mod home;
 mod person;
+mod status;
 
 use crate::model::{Conn, Model, Page as Which};
 use crate::ui::{Action, Btn, Colour, FontKind, Measure, Page, Scene};
@@ -55,6 +57,8 @@ pub fn build(m: &mut dyn Measure, md: &Model, f: Frame) -> Scene {
         Which::Choose => draw::choose(m, md, state, f),
         Which::View(id) => doodles::view(m, md, state, id, f),
         Which::Person(id) => person::person(m, md, state, id, f),
+        Which::Status => status::status(m, md, state, f),
+        Which::Pick => files::pick(m, md, state, f),
         Which::Name(link) => person::name(m, md, state, link.as_deref(), f),
     }
 }

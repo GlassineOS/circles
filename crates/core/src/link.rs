@@ -27,12 +27,14 @@ pub enum Msg {
 /// A name is 1 to 64 bytes without control characters or any that change how the text around it
 /// reads.
 pub fn good_name(n: &str) -> bool {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
-    n.len() <= NAME && !n.trim().is_empty() && !n.chars().any(hidden)
+    n.len() <= NAME && !n.trim().is_empty() && !n.chars().any(unseen)
+}
+
+/// A character that doesn't show, or turns the text around.
+pub(crate) fn unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 fn name_out(n: &str) -> Vec<u8> {

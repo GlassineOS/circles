@@ -24,6 +24,7 @@ const STEP: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(10);
 const PAUSES: [u64; 3] = [5, 30, 300];
 const COLLIDED: u64 = 1;
+const PROGRESS: Duration = Duration::from_secs(5);
 const AT_ONCE: u32 = 8;
 const IN_5_MINUTES: usize = 32;
 
@@ -519,7 +520,7 @@ impl Node {
                 |v: Vec<Vec<u8>>| v.into_iter().try_for_each(|f| tx.send(f).map_err(|_| "can't write".to_string()));
             let (mut t, out) = Talk::new(&self.store(), k.id, hello.is_none())?;
             send(out)?;
-            let (mut i, mut first) = (0, hello);
+            let (mut i, mut first, mut told) = (0, hello, Instant::now());
             while !t.over() {
                 let f = match first.take() {
                     Some(f) => f,
@@ -529,8 +530,13 @@ impl Node {
                 let met = t.met();
                 let out = t.read(&self.store(), &f)?;
                 send(out)?;
-                if std::mem::take(&mut t.arrived) {
-                    let _ = self.ev.send(Ev::Arrived(k.id));
+                for (cap, asked) in t.news.drain(..) {
+                    let _ = self.ev.send(Ev::Arrived(k.id, cap, asked));
+                }
+                // how far a big one is: seldom enough for a slow screen
+                if told.elapsed() > PROGRESS {
+                    told = Instant::now();
+                    self.changed();
                 }
                 if t.met() != met {
                     self.live().poked.remove(&k.id);

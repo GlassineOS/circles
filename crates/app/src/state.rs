@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 pub const DOODLE_CAP: &str = "org.glassine.Doodle";
+pub const FILE_CAP: &str = "org.glassine.File";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
@@ -17,6 +18,10 @@ pub struct State {
     pub doodles: Vec<Doodle>,
     /// newest first
     pub outbox: Vec<Out>,
+    /// asked about, on their way or here
+    pub files: Vec<FileIn>,
+    /// what the folder is called that files go to
+    pub folder: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,6 +35,7 @@ pub struct Link {
     pub here: bool,
     pub new: bool,
     pub doodles: bool,
+    pub files: bool,
     pub waiting: u64,
 }
 
@@ -76,6 +82,8 @@ pub struct Doodle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutState {
     Waiting,
+    /// the other person was asked
+    Asked,
     Delivered,
     Refused,
     Ended,
@@ -87,13 +95,92 @@ pub struct Out {
     pub link: String,
     pub secs: u64,
     pub state: OutState,
+    /// of a file; a doodle has none
+    pub file: Option<File>,
+    /// why it was refused
+    pub why: String,
+}
+
+impl Out {
+    /// It can still arrive.
+    pub fn open(&self) -> bool {
+        matches!(self.state, OutState::Waiting | OutState::Asked)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct File {
+    pub name: String,
+    pub size: u64,
+    /// how much of it is over, while it moves
+    pub have: Option<u64>,
+}
+
+impl File {
+    pub fn percent(&self) -> Option<u64> {
+        self.have.map(|h| (h.min(self.size) * 100).checked_div(self.size).unwrap_or(0))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InState {
+    Asks,
+    Coming,
+    Here,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileIn {
+    pub id: String,
+    pub link: String,
+    pub secs: u64,
+    pub state: InState,
+    pub file: File,
 }
 
 /// A name as it is shown: one line, without control characters or characters that turn the
 /// direction of the text around, and not endlessly long.
 pub fn plain(s: &str) -> String {
+    clean(s, 64)
+}
+
+/// A file's name as it is shown: a long one loses its middle, so that its ending can be seen.
+pub fn file_name(s: &str) -> String {
+    middle(s, 60)
+}
+
+/// The same with at most so many characters.
+pub fn middle(s: &str, most: usize) -> String {
+    let s = clean(s, 255);
+    let n = s.chars().count();
+    if n <= most {
+        return s;
+    }
+    let end = (most / 3).max(1);
+    let (a, b): (String, String) =
+        (s.chars().take(most.saturating_sub(end + 1)).collect(), s.chars().skip(n - end).collect());
+    format!("{}…{}", a.trim_end(), b.trim_start())
+}
+
+/// "2.3 MB"
+pub fn size(n: u64) -> String {
+    let (v, unit) = match n {
+        0..=999 => return format!("{n} B"),
+        1000..=999_949 => (n as f64 / 1e3, "kB"),
+        999_950..=999_949_999 => (n as f64 / 1e6, "MB"),
+        _ => (n as f64 / 1e9, "GB"),
+    };
+    let s = format!("{v:.1} {unit}");
+    if crate::text::language() == "de" {
+        s.replace('.', ",")
+    } else {
+        s
+    }
+}
+
+fn clean(s: &str, most: usize) -> String {
     let bad = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{ad}' | '\u{feff}');
-    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|c| !bad(*c)).take(64).collect();
+    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|c| !bad(*c)).take(most).collect();
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -152,6 +239,7 @@ impl State {
                 here: b(l, "here"),
                 new: b(l, "new"),
                 doodles: b(&l["caps"], DOODLE_CAP),
+                files: b(&l["caps"], FILE_CAP),
                 waiting: n(l, "waiting"),
             }
         });
@@ -161,7 +249,22 @@ impl State {
             secs: n(d, "secs"),
             seen: b(d, "seen"),
         });
-        let outbox = list(v, "outbox").filter(|o| o["cap"] == DOODLE_CAP || o["cap"].is_null()).map(|o| Out {
+        let file = |f: &Value| File { name: file_name(&s(f, "name")), size: n(f, "size"), have: f["have"].as_u64() };
+        let files = list(v, "files").filter_map(|f| {
+            let state = match f["state"].as_str()? {
+                "asks" => InState::Asks,
+                "coming" => InState::Coming,
+                "here" => InState::Here,
+                _ => return None,
+            };
+            let mut file = file(f);
+            file.have = file.have.filter(|_| b(f, "moving"));
+            Some(FileIn { id: s(f, "id"), link: s(f, "link"), secs: n(f, "secs"), state, file })
+        });
+        let known = |o: &&Value| o["cap"] == DOODLE_CAP || o["cap"] == FILE_CAP || o["cap"].is_null();
+        let outbox = list(v, "outbox").filter(known).map(|o| Out {
+            file: (o["cap"] == FILE_CAP).then(|| file(o)),
+            why: s(o, "why"),
             id: s(o, "id"),
             link: s(o, "link"),
             secs: n(o, "secs"),
@@ -169,6 +272,7 @@ impl State {
                 Some("delivered") => OutState::Delivered,
                 Some("refused") => OutState::Refused,
                 Some("ended") => OutState::Ended,
+                Some("asked") => OutState::Asked,
                 _ => OutState::Waiting,
             },
         });
@@ -180,6 +284,8 @@ impl State {
             add: add(&v["add"]),
             doodles: doodles.collect(),
             outbox: outbox.collect(),
+            files: files.collect(),
+            folder: plain(&s(v, "folder")),
         }
     }
 
@@ -195,6 +301,12 @@ impl State {
         }
         let tail: String = l.id.chars().take(4).collect();
         format!("{} ({tail})", l.shown)
+    }
+
+    /// How much on the status page is worth a look: files that came, and what didn't get there.
+    pub fn to_tell(&self) -> usize {
+        self.files.iter().filter(|i| i.state == InState::Here).count()
+            + self.outbox.iter().filter(|o| matches!(o.state, OutState::Refused | OutState::Ended)).count()
     }
 
     /// Those a doodle can be sent to.
@@ -216,11 +328,25 @@ mod tests {
             "add": {"stage": "dance", "name": "Lena"},
             "doodles": [{"id": "ab", "link": "3f", "secs": 40, "seen": false, "z": {}}],
             "outbox": [{"id": "cd", "link": "3f", "cap": "org.glassine.Doodle", "secs": 10, "state": "waiting"},
-                       {"id": "ef", "link": "3f", "cap": "org.glassine.File", "secs": 1, "state": "waiting"}]});
+                       {"id": "ef", "link": "3f", "cap": "org.example.X", "secs": 1, "state": "waiting"}]});
         let s = State::parse(&v);
         assert_eq!((s.name.as_str(), s.links[0].doodles, s.links[0].waiting, s.links[0].me), ("Clara", true, 2, false));
         assert_eq!((s.add.unwrap().stage, s.doodles.len(), s.outbox.len()), (Stage::Other, 1, 1));
         assert_eq!(State::parse(&json!({})), State::default());
+    }
+
+    #[test]
+    fn files_are_read_and_their_names_made_plain() {
+        let f = |id, state, moving| json!({"id": id, "link": "3f", "name": "a\u{202e}b.txt", "size": 200, "have": 50, "state": state, "moving": moving});
+        let s = State::parse(
+            &json!({"folder": "Downloads", "files": [f("1", "asks", false), f("2", "coming", true), f("3", "later", true)],
+            "outbox": [{"id": "x", "cap": FILE_CAP, "state": "asked", "name": "c", "size": 1}]}),
+        );
+        assert_eq!((s.files.len(), s.files[0].file.name.as_str(), s.files[0].file.percent()), (2, "ab.txt", None));
+        assert_eq!((s.files[1].file.percent(), s.outbox[0].state), (Some(25), OutState::Asked));
+        let long = file_name(&format!("{}.epub", "x".repeat(200)));
+        assert!(long.chars().count() < 62 && long.ends_with(".epub"));
+        assert_eq!(size(999_950), "1.0 MB");
     }
 
     #[test]

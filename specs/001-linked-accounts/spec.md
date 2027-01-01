@@ -24,7 +24,7 @@ can bring their own in a later step.
 
 There are two layers. The **protocol** finds, links and checks accounts and delivers messages. It
 knows no capability by name and gives none a meaning. **Capabilities** are everything else. The
-handling of stolen devices will be one too, in the household step (002).
+handling of stolen devices will be one too, in the household step.
 
 A ring gives a new link its starting choices and nothing else. Being in a closer ring never gives
 more than the person switched on: Clara may take doodles from her friend Lena and not from Jonas,
@@ -306,8 +306,8 @@ the link can be made, and Circles shows her for 7 days that it is new, with a wa
 |---|---|---|---|
 | Link between two devices: finding, linking, checking, delivery | owned | 1 | [docs/protocol.md](../../docs/protocol.md), draft |
 | Capability declaration, and how a capability's program is called | owned | 1 | to be written here |
-| `org.glassine.Doodle` | owned | 1 | to be written here |
-| `org.glassine.File` | owned | 1 | to be written here |
+| `org.glassine.Doodle` | owned | 1 | [docs/service.md](../../docs/service.md) |
+| `org.glassine.File` | owned | 1 | [docs/service.md](../../docs/service.md) |
 | Secret Service, for account keys | consumed | – | docs, decision 0018 |
 | App identity | consumed | – | docs, decision 0019 |
 
@@ -334,7 +334,7 @@ other two have to be there, or be done another way, before scenarios 1 to 5 can 
   removes the link. Where the home isn't encrypted, or the login has no password (0018), its keys
   can be copied. In this step it gains little: on one network with a friend, it can send doodles
   and ask to send files; to a "Me" device it can send files without a question. The person tells
-  their friends themselves. "Stolen" comes with the household step (002), before backup and
+  their friends themselves. "Stolen" comes with the household step, before backup and
   debugging.
 - **Someone close to the person** with a moment at an unlocked device can link their own. Bounds:
   FR-013, FR-057. Where the login has no password, only the notice helps.
@@ -422,7 +422,7 @@ By the maintainer, 2026-12-31:
   linked again.
 - **Drawing a doodle belongs in Circles** (FR-025), as one plain page, so that this step is useful
   by itself.
-- **"Stolen" comes with the household step** (002), and so do standing values, which nothing in
+- **"Stolen" comes with the household step**, and so do standing values, which nothing in
   this step needs.
 - **Linking compares seven pictures** (FR-005) and has no code: nothing can be overheard.
 - **Honest limits** (scenarios 6 and 15, FR-006, FR-031): the spec says what can't be promised,

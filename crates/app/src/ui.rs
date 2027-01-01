@@ -139,7 +139,8 @@ pub enum Action {
     Retry,
     MyName,
     ShowAgain,
-    NewsOk,
+    OpenStatus,
+    ClearStatus,
     Person(String),
     Withdraw(String),
     OpenDraw,
@@ -171,6 +172,14 @@ pub enum Action {
     DeleteNo,
     Rename(String),
     Doodles(String, bool),
+    Files(String, bool),
+    /// pick files for this link
+    PickFor(String),
+    Folder(String),
+    Mark(String),
+    SendFiles,
+    FileYes(String),
+    FileNo(String),
     DrawFor(String),
     OutWithdraw(String),
     Remove,
@@ -446,8 +455,16 @@ impl<'a> Page<'a> {
         self.block(|b, x, w| row(b, x, Some(0.0), w, &btns));
     }
 
-    /// The heading: a way back at the left, the title, and one button at the right.
-    pub fn header(b: &mut Builder, x: f64, cw: f64, back: bool, title: &str, right: Option<Btn>) -> f64 {
+    /// The heading: a way back at the left, the title, and buttons at the right, the outermost first.
+    /// Where several leave the title no room, it goes.
+    pub fn header(
+        b: &mut Builder,
+        x: f64,
+        cw: f64,
+        back: bool,
+        title: &str,
+        right: impl IntoIterator<Item = Btn>,
+    ) -> f64 {
         let mut left = x;
         let mut end = x + cw;
         let mut h = b.tap;
@@ -457,10 +474,15 @@ impl<'a> Page<'a> {
             b.button(Rect::new(x, PAD, w, h), label, false, Some(Action::Back));
             left += w + GAP;
         }
-        if let Some(r) = right {
+        let mut n = 0;
+        for r in right {
+            n += 1;
             let w = b.button_w(&r.label).min(cw * 0.5);
             b.button(Rect::new(end - w, PAD, w, h), &r.label, r.primary, r.action);
             end -= w + GAP;
+        }
+        if n > 1 && b.m.width(FontKind::Title, title) > end - left {
+            return PAD + h + GAP;
         }
         // a title that doesn't fit beside the buttons takes two lines, and is cut after that
         let lh = b.lh(FontKind::Title);
@@ -478,7 +500,14 @@ impl<'a> Page<'a> {
     }
 
     /// Lays the page out: `page` is the one of the body's pages that shows.
-    pub fn finish(self, back: bool, title: &str, right: Option<Btn>, footer: Vec<Btn>, page: usize) -> Scene {
+    pub fn finish(
+        self,
+        back: bool,
+        title: &str,
+        right: impl IntoIterator<Item = Btn>,
+        footer: Vec<Btn>,
+        page: usize,
+    ) -> Scene {
         let Page { m, tap, w, h, x, cw, blocks } = self;
         let window = Rect::new(0.0, 0.0, w, h);
         let mut b = Builder::new(m, tap);
