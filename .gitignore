@@ -1,0 +1,5 @@
+# Plans and notes next to a spec stay local (.glassine/org/SPECS.md)
+/specs/*/*
+!/specs/*/spec.md
+
+/target/
