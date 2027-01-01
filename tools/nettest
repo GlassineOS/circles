@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Two or three accounts on a network of their own, played through the service's socket as the app does.
+  tools/nettest BINARY [NAME...]     runs all tests, or those named, at the same time
+Needs docker and the development image. Each test has its own network and containers, and prints what
+it saw. A stranger writes down all multicast packets and throws altered ones at everybody."""
+import base64, concurrent.futures, json, os, secrets, shutil, socket, subprocess, sys, tempfile, time
+
+IMAGE = os.environ.get("CIRCLES_IMAGE", "circles-dev")
+MOUNTS = []
+DOODLE = "org.glassine.Doodle"
+STRANGER = r'''
+import os, random, socket, struct, sys, time
+g = ("224.0.0.251", 5353); s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, 17)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); s.bind(("", 5353))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack("4s4s", socket.inet_aton(g[0]), socket.inet_aton(sys.argv[1])))
+s.settimeout(.005); last = os.urandom(60); out = open("/d/heard", "w"); t = time.time()
+o = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+while True:
+    try:
+        b, a = s.recvfrom(9000)
+        if a[1] == 5353: out.write(a[0] + " " + b.hex() + " " + str(time.time()) + "\n"); out.flush(); last = b
+    except TimeoutError: pass
+    if time.time() > t:
+        t += .005; m = bytearray(last)
+        for _ in range(2): m[random.randrange(len(m))] = random.randrange(256)
+        if random.random() < .2: del m[random.randrange(len(m)):]
+        try: o.sendto(bytes(m), g)
+        except OSError: pass
+'''
+
+
+class Net:
+    def __init__(self, name):
+        self.name = f"circles-{name}-{os.getpid()}"
+        self.dir = tempfile.mkdtemp(prefix="cn")
+        self.log, self.all = [], []
+        run("docker", "network", "create", "--internal", "-o", "com.docker.network.bridge.inhibit_ipv4=true", self.name)
+
+    def box(self, who, *cmd, **env):
+        d = os.path.join(self.dir, who)
+        os.makedirs(d, exist_ok=True)
+        n = f"{self.name}-{who}"
+        self.all.append(n)
+        e = [x for k, v in {"HOME": "/d", "XDG_RUNTIME_DIR": "/d", "GLASSINE_CIRCLES_LOG": "1", **env}.items() for x in ("-e", f"{k}={v}")]
+        run("docker", "run", "-d", "--init", "--name", n, "--hostname", who + "s-device", "--network", self.name, "--user", f"{os.getuid()}:{os.getgid()}",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "512m", *e,
+            "-v", f"{BIN}:/p:ro", "-v", f"{d}:/d", *MOUNTS, IMAGE, *cmd)
+        return n
+
+    def close(self):
+        for n in self.all:
+            self.log.append(f"--- {n}\n" + subprocess.run(["docker", "logs", n], capture_output=True, text=True, errors="replace").stderr[-1500:])
+            subprocess.run(["docker", "rm", "-f", n], capture_output=True)
+        subprocess.run(["docker", "network", "rm", self.name], capture_output=True)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def run(*a):
+    r = subprocess.run(a, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"{a[:3]}: {r.stderr}")
+    return r.stdout
+
+
+class Person:
+    """One account, with a hand on its app."""
+    def __init__(self, net, name, turn=900, wait=300):
+        self.net, self.name, self.n = net, name, 0
+        self.env = {"GLASSINE_CIRCLES_TEST": f"{turn},{wait}"}
+        self.start()
+        self.do("name", name=name)
+
+    def start(self):
+        self.box = self.net.box(self.name.lower(), "/p", **self.env)
+        self.connect()
+
+    def connect(self):
+        p = os.path.join(self.net.dir, self.name.lower(), "glassine-circles", "socket")
+        end = time.time() + 10
+        while True:
+            self.s = socket.socket(socket.AF_UNIX)
+            try:
+                self.s.connect(p)
+                break
+            except OSError:
+                if time.time() > end:
+                    raise RuntimeError(f"{self.name}'s service doesn't answer")
+                time.sleep(.05)
+        self.s.settimeout(.1)
+        self.buf, self.state, self.answers = b"", None, {}
+
+    def stop(self):
+        self.s.close()
+        subprocess.run(["docker", "rm", "-f", self.box], capture_output=True)
+
+    def read(self):
+        try:
+            b = self.s.recv(1 << 20)
+            if not b:
+                raise RuntimeError(f"{self.name}'s service is gone")
+            self.buf += b
+        except TimeoutError:
+            return
+        *lines, self.buf = self.buf.split(b"\n")
+        for l in lines:
+            m = json.loads(l)
+            if "state" in m:
+                self.state = m["state"]
+            else:
+                self.answers[m.get("ok", m.get("error", m.get("doodle")))] = m
+
+    def do(self, what, fail=False, **k):
+        self.n += 1
+        self.s.settimeout(10)
+        self.s.sendall(json.dumps({"n": self.n, "do": what, **k}).encode() + b"\n")
+        self.s.settimeout(.1)
+        end = time.time() + 10
+        while self.n not in self.answers:
+            self.read()
+            if time.time() > end:
+                raise RuntimeError(f"no answer to {what}")
+        a = self.answers.pop(self.n)
+        if ("error" in a) != fail:
+            raise AssertionError(f"{self.name}: {what}: {a}")
+        return a
+
+    def fresh(self):
+        """The state as it is now: one is at most 0.2 s old."""
+        end = time.time() + .5
+        while time.time() < end:
+            self.read()
+        return self.state
+
+    def until(self, what, f, secs=30):
+        end = time.time() + secs
+        while True:
+            if self.state is not None:
+                x = f(self.state)
+                if x:
+                    return x
+            if time.time() > end:
+                s = {k: v for k, v in (self.state or {}).items() if k != "doodles"}
+                raise AssertionError(f"{self.name}: not within {secs} s: {what}. State: {json.dumps(s)[:700]}")
+            self.read()
+
+    def stage(self, want, secs=30):
+        return self.until(f"stage {want}", lambda s: (s["add"] or {}).get("stage") == want and s["add"], secs)
+
+    def link(self, active=True, secs=30):
+        return self.until("a link", lambda s: next((l for l in s["links"] if l["active"] or not active), None), secs)
+
+    def draw(self, seed=None):
+        b = (seed or os.urandom(16)) * 32768
+        self.do("doodle-send", links=[self.link()["id"]], data=base64.b64encode(b).decode())
+        return b
+
+    def has(self, want, secs=30):
+        """Exactly these doodles are there."""
+        self.until(f"{len(want)} doodles", lambda s: len(s["doodles"]) >= len(want), secs)
+        got = [base64.b64decode(self.do("doodle-get", id=d["id"])["data"]) for d in self.state["doodles"]]
+        assert sorted(got) == sorted(want), f"{self.name} has {len(got)} doodles, not the {len(want)} sent"
+
+
+def pictures(tapper, shower):
+    p = shower.stage("show")["pictures"]
+    g = tapper.stage("tap")["grid"]
+    assert len(p) == 7 and len(set(g)) == 16
+    return p, g
+
+
+def meet(a, b, crossed=False):
+    for x in (a, b):
+        x.do("add-open")
+    find = lambda x, y: x.until(f"{y.name} in the list", lambda s: s["add"] and next((f["id"] for f in s["add"].get("found", []) if f["name"] == y.name), None), 20)
+    ia = find(a, b)
+    if crossed:
+        ib = find(b, a)
+        a.do("add-pick", id=ia)
+        b.do("add-pick", id=ib)
+        while True:  # either may be the one that shows first
+            for x in (a, b):
+                x.read()
+                if x.state["add"]["stage"] == "show":
+                    return (x, b if x is a else a)
+                assert x.state["add"]["stage"] in ("looking", "asking", "tap"), x.state["add"]
+    a.do("add-pick", id=ia)
+    b.do("add-accept", id=b.until("the question", lambda s: s["add"] and next((q["id"] for q in s["add"].get("asks", []) if q["name"] == a.name), None)))
+    return a, b
+
+
+def link(a, b, rings=("friend", "friend"), crossed=False, confirm=True):
+    t = time.time()
+    first, second = meet(a, b, crossed)
+    p, g = pictures(second, first)
+    second.do("add-tap", taps=p)
+    p, g = pictures(first, second)
+    first.do("add-tap", taps=p)
+    for x, r in ((a, rings[0]), (b, rings[1])):
+        x.stage("confirm")
+        if confirm or x is a:
+            x.do("add-confirm", ring=r)
+    if confirm:
+        a.link(), b.link()
+    return time.time() - t
+
+
+def test_link(net, say):
+    a, b = Person(net, "Clara"), Person(net, "Lena")
+    say(f"linked in {link(a, b, ('me', 'friend')):.1f} s without the persons' time")
+    assert a.link()["ring"] == b.link()["ring"] == "friend"
+    t = time.time()
+    x = a.draw()
+    b.has([x])
+    say(f"a doodle after {time.time() - t:.2f} s")
+    b.until("unseen", lambda s: not s["doodles"][0]["seen"])
+    b.do("doodle-seen", id=b.state["doodles"][0]["id"])
+    b.until("seen", lambda s: s["doodles"][0]["seen"])
+    a.until("delivered", lambda s: s["outbox"] and all(m["state"] == "delivered" for m in s["outbox"]))
+    y = [b.draw() for _ in range(5)]
+    z = [a.draw() for _ in range(5)]
+    a.has(y), b.has([x, *z])
+    a.do("link-cap", link=a.link()["id"], cap=DOODLE, on=False)
+    b.draw()
+    time.sleep(3)
+    a.has(y, 1)
+    assert b.fresh()["links"][0]["waiting"] == 1
+    a.fresh()
+    a.do("link-cap", link=a.link()["id"], cap=DOODLE, on=True)
+    a.until("it comes as soon as it is on", lambda s: len(s["doodles"]) == 6, 5)
+    a.do("link-cap", link=a.link()["id"], cap=DOODLE, on=False)
+    b.draw()
+    b.until("one waits", lambda s: s["links"][0]["waiting"] == 1)
+    b.do("outbox-withdraw", id=b.state["outbox"][0]["id"])
+    b.until("withdrawn", lambda s: s["links"][0]["waiting"] == 0)
+    # linking once more changes nothing
+    first, second = meet(a, b)
+    p, _ = pictures(second, first)
+    second.do("add-tap", taps=p)
+    p, _ = pictures(first, second)
+    first.do("add-tap", taps=p)
+    a.stage("confirm"), a.do("add-confirm", ring="me")
+    assert a.stage("failed")["why"] == "same" and len(a.state["links"]) == 1
+
+
+def test_crossed(net, say):
+    for i in range(3):
+        a, b = Person(net, f"Clara{i}"), Person(net, f"Lena{i}")
+        link(a, b, ("me", "me"), crossed=True)
+        assert a.link()["ring"] == b.link()["ring"] == "me" and a.link()["new"]
+        b.has([a.draw()])
+        a.stop(), b.stop()
+    say("both picked each other, 3 times")
+
+
+def test_wrong(net, say):
+    a, b = Person(net, "Clara"), Person(net, "Lena")
+    first, second = meet(a, b)
+    p, g = pictures(second, first)
+    second.do("add-tap", taps=p[::-1] if p != p[::-1] else g[:7])
+    assert second.stage("failed")["why"] == "pictures"
+    first.stage("failed")
+    for x in (a, b):
+        x.do("add-again")
+    first, second = meet(a, b)
+    pictures(second, first)
+    second.do("add-missing")
+    second.stage("failed"), first.stage("failed")
+    first.do("add-tap", fail=True, taps=[0] * 7)
+    a.do("add-again"), b.do("add-again")
+    link(a, b)
+    say("wrong pictures and a missing one end it, and the next try works")
+
+
+def test_unconfirmed(net, say):
+    a, b = Person(net, "Clara", 900, 6), Person(net, "Lena", 900, 6)
+    link(a, b, confirm=False)
+    assert not a.link(active=False)["active"]
+    a.do("doodle-send", fail=True, links=[a.link(active=False)["id"]], data=base64.b64encode(bytes(524288)).decode())
+    a.until("the link is gone", lambda s: not s["links"], 12)
+    b.do("add-confirm", ring="friend")
+    b.until("the link is gone", lambda s: not s["links"] and not s["add"], 12)
+    say("gone on both sides")
+
+
+def test_away(net, say):
+    a, b = Person(net, "Clara"), Person(net, "Lena")
+    link(a, b)
+    b.stop()
+    x = [a.draw() for _ in range(3)]
+    time.sleep(1)
+    a.until("waiting", lambda s: s["links"][0]["waiting"] == 3)
+    a.stop()
+    a.start()
+    t = time.time()
+    b.start()
+    b.has(x, 30)
+    say(f"3 doodles {time.time() - t:.1f} s after Lena came back, across a restart of both")
+    for _ in range(3):  # killed in the middle of it
+        x += [a.draw() for _ in range(4)]
+        time.sleep(secrets.randbelow(60) / 100)
+        b.stop()
+        b.start()
+    b.has(x, 60)
+    a.until("nothing waits", lambda s: s["links"][0]["waiting"] == 0)
+
+
+def test_removed(net, say):
+    a, b = Person(net, "Clara", 5), Person(net, "Lena", 5)
+    link(a, b)
+    b.until("here", lambda s: s["links"][0]["here"])
+    a.do("link-remove", link=a.link()["id"])
+    a.until("no link", lambda s: not s["links"])
+    b.until("not here any more", lambda s: not s["links"][0]["here"], 30)
+    b.draw()
+    time.sleep(8)
+    a.fresh(), b.fresh()
+    assert b.link()["waiting"] == 1 and not a.state["doodles"] and not b.state["links"][0]["here"]
+    link_again = Person(net, "Jonas", 5)
+    link(a, link_again)
+    time.sleep(8)
+    b.fresh()
+    assert not b.state["links"][0]["here"], "Lena recognises who removed her"
+    a.do("hide", on=True)
+    link_again.until("Clara hides", lambda s: not s["links"][0]["here"], 30)
+    say("a removed account recognises nobody, and hiding works")
+
+
+def test_stranger(net, say):
+    net.box("s", "sh", "-c", 'exec python3 -c "$CODE" $(hostname -i)', CODE=STRANGER)
+    a, b = Person(net, "Clara", 4), Person(net, "Lena", 4)
+    time.sleep(1)
+    link(a, b)
+    time.sleep(1)
+    x, y = [a.draw() for _ in range(5)], [b.draw() for _ in range(5)]
+    a.has(y, 60), b.has(x, 60)
+    mark = len(open(f"{net.dir}/s/heard").readlines())
+    time.sleep(20)
+    import re
+    packets = [l.split() for l in open(f"{net.dir}/s/heard")][mark:]
+    seen = {}
+    for ip, h, t in packets:
+        h = bytes.fromhex(h)
+        for w in (b"Clara", b"Lena", b"device", b"clara", b"lena"):
+            assert w not in h, f"{w} in a packet"
+        for n in set(re.findall(rb"(?=\x10([0-9a-f]{16}))", h)):
+            seen.setdefault(n, []).append(float(t))
+    longest = max(max(t) - min(t) for t in seen.values())
+    assert len(seen) >= 16 and longest < 12, f"{len(seen)} names, one for {longest:.0f} s"
+    say(f"10 doodles under attack; then {len(packets)} packets in 20 s: no name, {len(seen)} random ids, none for longer than {longest:.0f} s")
+
+
+def one(name, f):
+    said, t = [], time.time()
+    try:
+        net = Net(name)
+    except Exception as e:
+        return name, e, said, [], 0
+    bad = None
+    try:
+        f(net, said.append)
+    except Exception as e:
+        bad = e
+    net.close()
+    return name, bad, said, net.log, time.time() - t
+
+
+if __name__ == "__main__":
+    BIN = os.path.abspath(sys.argv[1])
+    tests = {k[5:]: v for k, v in globals().items() if k.startswith("test_")}
+    want = sys.argv[2:] or list(tests)
+    fails = 0
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for name, bad, said, log, secs in pool.map(lambda n: one(n.split(":")[0], tests[n.split(":")[0]]), want):
+            print(f"{'FAIL' if bad else 'ok  '} {name:12} {secs:5.1f} s  {'; '.join(said)}")
+            if bad:
+                fails += 1
+                print(f"     {type(bad).__name__}: {bad}\n" + "\n".join("     " + l for x in log for l in x.splitlines()[-14:]))
+    sys.exit(bool(fails))

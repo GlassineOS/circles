@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Two real windows with two real services on a network of their own: a person taps, here a script.
+  tools/apptest TARGET_DIR OUT_DIR
+Needs docker, the image circles-app-live (tools/live/live.Dockerfile) and the debug build with the app's
+examples. Screenshots land in OUT_DIR. The app starts its service itself, as on a device."""
+import importlib.machinery, importlib.util, os, re, subprocess, sys, time
+
+here = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("nettest", os.path.join(here, "nettest"))
+net = importlib.util.module_from_spec(importlib.util.spec_from_loader("nettest", loader))
+sys.dont_write_bytecode = True
+loader.exec_module(net)
+
+START = r'''
+export XDG_RUNTIME_DIR=/d/rt WAYLAND_DISPLAY=wayland-1 PATH=/t/debug:$PATH
+mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR; cp /w/tools/live/sway.conf /tmp/sway.conf
+echo "output HEADLESS-1 mode ${W}x${H} scale 1" >> /tmp/sway.conf
+cp "$(command -v sway)" /tmp/sway # without its file capability, which a locked-down container refuses
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman /tmp/sway -c /tmp/sway.conf > /d/sway.log 2>&1 &
+for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/wayland-1 ] && break; sleep .1; done; sleep .3
+mkfifo /d/vp; /t/debug/examples/vptr < /d/vp > /d/vptr.log 2>&1 &
+GLASSINE_CIRCLES_HITS=/d/hits exec /t/debug/glassine-circles-app
+'''
+
+
+class Window:
+    def __init__(self, n, name, size):
+        self.name, self.size = name, size
+        self.dir = os.path.join(n.dir, name.lower())
+        net.IMAGE = "circles-app-live"
+        self.box = n.box(name.lower(), "sh", "-c", START, W=size[0], H=size[1])
+        end = time.time() + 15
+        while not os.path.exists(f"{self.dir}/vp") or not os.path.exists(f"{self.dir}/hits"):
+            if time.time() > end:
+                raise AssertionError(f"{name}'s window didn't open")
+            time.sleep(.1)
+        self.vp = os.open(f"{self.dir}/vp", os.O_WRONLY)
+        self.wait("OpenAdd")
+
+    def hits(self):
+        v = [l.split(" ", 2) for l in open(f"{self.dir}/hits").read().splitlines()]
+        return [(int(x), int(y), a) for x, y, a in v]
+
+    def wait(self, action, secs=20):
+        """Until something that starts with `action` can be tapped. Where it is, and its whole name."""
+        end = time.time() + secs
+        while True:
+            for h in self.hits():
+                if re.match(action, h[2]):
+                    return h
+            if time.time() > end:
+                raise AssertionError(f"{self.name}: nothing to tap for {action}: {[h[2] for h in self.hits()]}")
+            time.sleep(.05)
+
+    def point(self, *lines):
+        os.write(self.vp, ("\n".join(lines) + "\n").encode())
+
+    def tap(self, action, secs=20):
+        x, y, a = self.wait(action, secs)
+        self.point(f"move {x} {y}")
+        time.sleep(.08)
+        self.point("click")
+        time.sleep(.35)
+        return a
+
+    def draw(self, points):
+        w, h = self.size
+        at = lambda p: f"move {int(w * p[0])} {int(h * p[1])}"
+        self.point(at(points[0]), "press", *map(at, points[1:]), "release")
+        time.sleep(.3)
+
+    def shot(self, out):
+        subprocess.run(["docker", "exec", "-e", "XDG_RUNTIME_DIR=/d/rt", "-e", "WAYLAND_DISPLAY=wayland-1", self.box, "grim", "/d/s.png"], check=True)
+        os.replace(f"{self.dir}/s.png", os.path.join(out, f"{self.name.lower()}-{len(os.listdir(out)):02}.png"))
+
+
+def main(target, out):
+    os.makedirs(out, exist_ok=True)
+    n = net.Net("app")
+    net.BIN = os.path.join(target, "debug", "glassine-circles-service")
+    try:
+        net.MOUNTS = ["-v", f"{target}:/t:ro", "-v", f"{os.path.dirname(here)}:/w:ro"]
+        a, b = Window(n, "Clara", (536, 724)), Window(n, "Lena", (702, 936))
+        for x in (a, b):
+            x.tap("OpenAdd")
+        # Nobody has given a name yet: both are called after the login. Each list has one entry.
+        t = time.time()
+        a.tap(r"Connect")
+        b.tap(r"Accept")
+        for shows, taps in ((a, b), (b, a)):
+            taps.wait(r"Tap\(")
+            time.sleep(.5)
+            shows.shot(out), taps.shot(out)
+            grid = add(taps)["grid"]
+            for p in add(shows)["pictures"]:
+                taps.tap(rf"Tap\({grid.index(p)}\)$")
+        for x in (a, b):
+            x.tap(r"Ring\(false\)")
+            x.shot(out)
+            x.tap("Confirm")
+        for x in (a, b):
+            x.wait(r"Person\(")
+        print(f"ok   linked in {time.time() - t:.1f} s, by tapping")
+        for x, y in ((a, b), (b, a)):
+            time.sleep(1)
+            x.tap("OpenDraw")
+            x.draw([(.3, .3), (.35, .5), (.5, .6), (.65, .5), (.7, .3)])
+            x.draw([(.4, .3), (.4, .33)]), x.draw([(.6, .3), (.6, .33)])
+            x.shot(out)
+            x.tap("Choose")
+            x.tap(r"Toggle\(")
+            x.shot(out)
+            t = time.time()
+            x.tap("SendNow")
+            y.wait(r"OpenDoodle\(", 20)
+            print(f"ok   {x.name}'s doodle shows at {y.name}'s after {time.time() - t:.1f} s")
+            y.tap(r"OpenDoodle\(")
+            time.sleep(.5)
+            y.shot(out)
+            y.tap("Back")
+            x.shot(out)
+    except Exception:
+        for x in ("clara", "lena"):
+            subprocess.run(f"docker logs {n.name}-{x} 2>&1 | tail -8; tail -3 {n.dir}/{x}/*.log", shell=True)
+        raise
+    finally:
+        n.close()
+
+
+def add(w):
+    """What is on the screen, as the service says it."""
+    import json, socket
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(f"{w.dir}/rt/glassine-circles/socket")
+    s.settimeout(5)
+
+    buf = b""
+    while True:
+        buf += s.recv(1 << 16)
+        for l in buf.split(b"\n")[:-1]:
+            m = json.loads(l)
+            if "state" in m:
+                s.close()
+                return m["state"]["add"]
+
+
+if __name__ == "__main__":
+    main(os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]))

@@ -73,7 +73,7 @@ allocated.
 is an array of two: its kind as a text string, and a map with text keys. Fixed-size values are
 byte strings.
 
-A receiver MUST refuse: indefinite lengths, tags, floating point, a key twice, more than 4 levels,
+A receiver MUST refuse: indefinite lengths, tags, floating point, a key twice, more than 5 levels,
 trailing bytes, a missing key, a value of another type or size. It MUST ignore a key it doesn't
 know. An unknown kind is ignored.
 
@@ -196,6 +196,14 @@ processes end.
 confirmations and the first conversation. A restart of the service ends an attempt and deletes a
 waiting link. One attempt at a time.
 
+### 4.7 Both pick each other
+
+While the page is open, a device can be picked and can pick. If both persons pick each other before
+either answers, both have said yes. Each side then knows two attempts: its own, and one from a
+`start` with the name its person picked. **The one with the lower `attempt`, compared as bytes, goes
+on**, the other is closed, and nobody is asked again. The name decides nothing but this order: the
+pictures are compared all the same.
+
 ## 5. Finding and connecting
 
 ### 5.1 Announcement
@@ -225,6 +233,9 @@ An account without links, or one that hides, has no listener, no announcement an
 **Every account with links asks every near announcer once for each announcement, whether it has
 something to send or not.** Asking only when there is work would show that there is. Asking only
 those it hopes to find would show whom it knows.
+
+After a new link, everybody near is asked once more: whoever is linked now was a stranger when they
+were asked. It shows nothing that the linking hasn't shown already.
 
 Who was recognised is remembered with address and port until their turn ends. When there is
 something to do for them then, a message to offer, an accepted one to fetch, an answer to give, a
@@ -266,6 +277,10 @@ transport message of at most 65535 bytes.
 - Without a full answer, an announcer is asked twice more. At most 32 are asked in 5 minutes, in
   random order, 8 at a time *(guess)*. Connecting has 700 ms, each further step 3 seconds.
 - After a failed conversation: 5 seconds, then 30, then 5 minutes *(guess)*.
+- After a good one that left something the other side doesn't take now: 5 minutes, or something new.
+  Without that rule the two would call each other without a pause.
+- When a person switches something on or off for a link, the other side is called once, so that what
+  waited for it comes at once.
 - An announcer answers at most 10 questions a second for each address, and has at most 16
   connections before `hello`, 4 of them for one address *(guess)*. When full it takes no new ones.
   Dropping the oldest would let a flood push out the real peer.
@@ -435,8 +450,9 @@ An id is never used again. More than 1000 ids in all, or 10,000 messages in one 
     **P**
 16. Different addresses on the two sides: nothing is recognised. **P**
 
-Test vectors, with fixed keys and random values, for `H`, `s`, both tags, the commitment, `info`,
-pictures and MAC come with the first real code, not from the prototype.
+Fixed values for `H`, `s` and both tags are in `crates/core/src/channel.rs`, checked against a second
+implementation. Those for the commitment, `info`, pictures and MAC are still missing: the library makes
+its own temporary keys.
 
 ## 11. Where the prototype differs
 

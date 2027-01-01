@@ -1,0 +1,665 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+
+#: crates/app/src/model.rs
+msgid "Sent."
+msgstr "Gesendet."
+
+#: crates/app/src/model.rs
+msgid "Too much is waiting already. Withdraw something, then send again."
+msgstr "Es wartet schon zu viel. Zieh etwas zurück und sende dann noch einmal."
+
+#: crates/app/src/model.rs
+msgid "That couldn't be sent. Your drawing is still here."
+msgstr "Das ließ sich nicht senden. Deine Zeichnung ist noch da."
+
+#: crates/app/src/pictures.rs
+msgid "Dog"
+msgstr "Hund"
+
+#: crates/app/src/pictures.rs
+msgid "Cat"
+msgstr "Katze"
+
+#: crates/app/src/pictures.rs
+msgid "Lion"
+msgstr "Löwe"
+
+#: crates/app/src/pictures.rs
+msgid "Horse"
+msgstr "Pferd"
+
+#: crates/app/src/pictures.rs
+msgid "Unicorn"
+msgstr "Ein­horn"
+
+#: crates/app/src/pictures.rs
+msgid "Pig"
+msgstr "Schwein"
+
+#: crates/app/src/pictures.rs
+msgid "Elephant"
+msgstr "Elefant"
+
+#: crates/app/src/pictures.rs
+msgid "Rabbit"
+msgstr "Hase"
+
+#: crates/app/src/pictures.rs
+msgid "Panda"
+msgstr "Panda"
+
+#: crates/app/src/pictures.rs
+msgid "Rooster"
+msgstr "Hahn"
+
+#: crates/app/src/pictures.rs
+msgid "Penguin"
+msgstr "Pinguin"
+
+#: crates/app/src/pictures.rs
+msgid "Turtle"
+msgstr "Schild­kröte"
+
+#: crates/app/src/pictures.rs
+msgid "Fish"
+msgstr "Fisch"
+
+#: crates/app/src/pictures.rs
+msgid "Octopus"
+msgstr "Oktopus"
+
+#: crates/app/src/pictures.rs
+msgid "Butterfly"
+msgstr "Schmet­ter­ling"
+
+#: crates/app/src/pictures.rs
+msgid "Flower"
+msgstr "Blume"
+
+#: crates/app/src/pictures.rs
+msgid "Tree"
+msgstr "Baum"
+
+#: crates/app/src/pictures.rs
+msgid "Cactus"
+msgstr "Kaktus"
+
+#: crates/app/src/pictures.rs
+msgid "Mushroom"
+msgstr "Pilz"
+
+#: crates/app/src/pictures.rs
+msgid "Globe"
+msgstr "Globus"
+
+#: crates/app/src/pictures.rs
+msgid "Moon"
+msgstr "Mond"
+
+#: crates/app/src/pictures.rs
+msgid "Cloud"
+msgstr "Wolke"
+
+#: crates/app/src/pictures.rs
+msgid "Fire"
+msgstr "Feuer"
+
+#: crates/app/src/pictures.rs
+msgid "Banana"
+msgstr "Banane"
+
+#: crates/app/src/pictures.rs
+msgid "Apple"
+msgstr "Apfel"
+
+#: crates/app/src/pictures.rs
+msgid "Strawberry"
+msgstr "Erd­beere"
+
+#: crates/app/src/pictures.rs
+msgid "Corn"
+msgstr "Mais"
+
+#: crates/app/src/pictures.rs
+msgid "Pizza"
+msgstr "Pizza"
+
+#: crates/app/src/pictures.rs
+msgid "Cake"
+msgstr "Kuchen"
+
+#: crates/app/src/pictures.rs
+msgid "Heart"
+msgstr "Herz"
+
+#: crates/app/src/pictures.rs
+msgid "Smiley"
+msgstr "Lächeln"
+
+#: crates/app/src/pictures.rs
+msgid "Robot"
+msgstr "Roboter"
+
+#: crates/app/src/pictures.rs
+msgid "Hat"
+msgstr "Hut"
+
+#: crates/app/src/pictures.rs
+msgid "Glasses"
+msgstr "Brille"
+
+#: crates/app/src/pictures.rs
+msgid "Spanner"
+msgstr "Schrauben­schlüssel"
+
+#: crates/app/src/pictures.rs
+msgid "Santa"
+msgstr "Weih­nachts­mann"
+
+#: crates/app/src/pictures.rs
+msgid "Thumbs up"
+msgstr "Daumen hoch"
+
+#: crates/app/src/pictures.rs
+msgid "Umbrella"
+msgstr "Regen­schirm"
+
+#: crates/app/src/pictures.rs
+msgid "Hourglass"
+msgstr "Sand­uhr"
+
+#: crates/app/src/pictures.rs
+msgid "Clock"
+msgstr "Uhr"
+
+#: crates/app/src/pictures.rs
+msgid "Gift"
+msgstr "Geschenk"
+
+#: crates/app/src/pictures.rs
+msgid "Light bulb"
+msgstr "Glüh­birne"
+
+#: crates/app/src/pictures.rs
+msgid "Book"
+msgstr "Buch"
+
+#: crates/app/src/pictures.rs
+msgid "Pencil"
+msgstr "Blei­stift"
+
+#: crates/app/src/pictures.rs
+msgid "Paperclip"
+msgstr "Büro­klammer"
+
+#: crates/app/src/pictures.rs
+msgid "Scissors"
+msgstr "Schere"
+
+#: crates/app/src/pictures.rs
+msgid "Lock"
+msgstr "Schloss"
+
+#: crates/app/src/pictures.rs
+msgid "Key"
+msgstr "Schlüssel"
+
+#: crates/app/src/pictures.rs
+msgid "Hammer"
+msgstr "Hammer"
+
+#: crates/app/src/pictures.rs
+msgid "Telephone"
+msgstr "Telefon"
+
+#: crates/app/src/pictures.rs
+msgid "Flag"
+msgstr "Flagge"
+
+#: crates/app/src/pictures.rs
+msgid "Train"
+msgstr "Zug"
+
+#: crates/app/src/pictures.rs
+msgid "Bicycle"
+msgstr "Fahr­rad"
+
+#: crates/app/src/pictures.rs
+msgid "Aeroplane"
+msgstr "Flug­zeug"
+
+#: crates/app/src/pictures.rs
+msgid "Rocket"
+msgstr "Rakete"
+
+#: crates/app/src/pictures.rs
+msgid "Trophy"
+msgstr "Pokal"
+
+#: crates/app/src/pictures.rs
+msgid "Ball"
+msgstr "Ball"
+
+#: crates/app/src/pictures.rs
+msgid "Guitar"
+msgstr "Gitarre"
+
+#: crates/app/src/pictures.rs
+msgid "Trumpet"
+msgstr "Trompete"
+
+#: crates/app/src/pictures.rs
+msgid "Bell"
+msgstr "Glocke"
+
+#: crates/app/src/pictures.rs
+msgid "Anchor"
+msgstr "Anker"
+
+#: crates/app/src/pictures.rs
+msgid "Headphones"
+msgstr "Kopf­hörer"
+
+#: crates/app/src/pictures.rs
+msgid "Folder"
+msgstr "Ordner"
+
+#: crates/app/src/pictures.rs
+msgid "Pin"
+msgstr "Steck­nadel"
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/home.rs
+msgid "Add someone"
+msgstr "Jemanden hinzufügen"
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/doodles.rs
+msgid "One moment…"
+msgstr "Einen Moment…"
+
+#: crates/app/src/screens/add.rs
+msgid "This page closed because nothing happened for a while."
+msgstr "Diese Seite wurde geschlossen, weil eine Weile nichts passiert ist."
+
+#: crates/app/src/screens/add.rs
+msgid "Open again"
+msgstr "Wieder öffnen"
+
+#: crates/app/src/screens/add.rs
+msgid "{name} wants to connect with you."
+msgstr "{name} möchte sich mit dir verbinden."
+
+#: crates/app/src/screens/add.rs
+msgid "Yes"
+msgstr "Ja"
+
+#: crates/app/src/screens/add.rs
+msgid "No"
+msgstr "Nein"
+
+#: crates/app/src/screens/add.rs
+msgid "Sit together, so that you can see each other's screens. Open “Add someone” on both devices."
+msgstr "Setzt euch zusammen, sodass ihr die Bildschirme voneinander sehen könnt. Öffnet auf beiden Geräten „Jemanden hinzufügen“."
+
+#: crates/app/src/screens/add.rs
+msgid "Others see you as {name}"
+msgstr "Andere sehen dich als {name}"
+
+#: crates/app/src/screens/add.rs
+msgid "Change name"
+msgstr "Namen ändern"
+
+#: crates/app/src/screens/add.rs
+msgid "Connect"
+msgstr "Verbinden"
+
+#: crates/app/src/screens/add.rs
+msgid "Nobody found yet."
+msgstr "Noch niemand gefunden."
+
+#: crates/app/src/screens/add.rs
+msgid "Check that both devices are on the same Wi-Fi. Some networks, often guest networks, keep devices apart."
+msgstr "Prüft, ob beide Geräte im selben WLAN sind. Manche Netze, oft Gästenetze, trennen Geräte voneinander."
+
+#: crates/app/src/screens/add.rs
+msgid "Waiting for {name} to say yes."
+msgstr "Warte darauf, dass {name} zustimmt."
+
+#: crates/app/src/screens/add.rs
+msgid "Ask them to look at their screen."
+msgstr "Bitte die andere Person, auf ihren Bildschirm zu schauen."
+
+#: crates/app/src/screens/add.rs
+msgid "The pictures didn't match, or one was missing. Nothing was connected. Check that you picked the right device."
+msgstr "Die Bilder haben nicht übereingestimmt, oder eines hat gefehlt. Nichts wurde verbunden. Prüft, ob ihr das richtige Gerät gewählt habt."
+
+#: crates/app/src/screens/add.rs
+msgid "It took too long. Nothing was connected."
+msgstr "Es hat zu lange gedauert. Nichts wurde verbunden."
+
+#: crates/app/src/screens/add.rs
+msgid "The connection was lost. Check that both devices are on the same Wi-Fi."
+msgstr "Die Verbindung ist abgebrochen. Prüft, ob beide Geräte im selben WLAN sind."
+
+#: crates/app/src/screens/add.rs
+msgid "You are already connected with this device."
+msgstr "Mit diesem Gerät bist du schon verbunden."
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/mod.rs
+msgid "Try again"
+msgstr "Noch einmal versuchen"
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/draw.rs crates/app/src/ui.rs
+msgid "Back"
+msgstr "Zurück"
+
+#: crates/app/src/screens/add.rs
+msgid "Who is {name}?"
+msgstr "Wer ist {name}?"
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+msgid "Friend"
+msgstr "Freundschaft"
+
+#: crates/app/src/screens/add.rs
+msgid "You can send each other doodles."
+msgstr "Ihr könnt euch Zeichnungen schicken."
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+msgid "Me"
+msgstr "Ich selbst"
+
+#: crates/app/src/screens/add.rs
+msgid "My own device. You can send doodles both ways. This only counts if it is picked on both."
+msgstr "Mein eigenes Gerät. Zeichnungen gehen in beide Richtungen. Das gilt nur, wenn es auf beiden Geräten gewählt wird."
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/draw.rs
+msgid "Chosen"
+msgstr "Ausgewählt"
+
+#: crates/app/src/screens/add.rs crates/app/src/screens/draw.rs
+msgid "Tap to choose"
+msgstr "Zum Wählen antippen"
+
+#: crates/app/src/screens/add.rs
+msgid "Waiting for {name}…"
+msgstr "Warte auf {name}…"
+
+#: crates/app/src/screens/add.rs
+msgid "Confirm"
+msgstr "Bestätigen"
+
+#: crates/app/src/screens/add.rs
+msgid "Show this to {name}"
+msgstr "Zeig das {name}"
+
+#: crates/app/src/screens/add.rs
+msgid "Look at each other's screens. They tap these pictures on their screen, in this order."
+msgstr "Schaut gegenseitig auf eure Bildschirme. Die andere Person tippt diese Bilder auf ihrem Bildschirm in dieser Reihenfolge an."
+
+#: crates/app/src/screens/add.rs
+msgid "Tap {name}'s pictures"
+msgstr "Bilder von {name} antippen"
+
+#: crates/app/src/screens/add.rs
+msgid "Look at their screen. Tap their seven pictures in the same order. A picture can come twice."
+msgstr "Schau auf den anderen Bildschirm. Tippe die sieben Bilder dort in derselben Reihenfolge an. Ein Bild kann zweimal vorkommen."
+
+#: crates/app/src/screens/add.rs
+msgid "Take back"
+msgstr "Zurücknehmen"
+
+#: crates/app/src/screens/add.rs
+msgid "A picture is missing"
+msgstr "Ein Bild fehlt"
+
+#: crates/app/src/screens/add.rs
+msgid "Sent. Wait for {name}."
+msgstr "Gesendet. Warte auf {name}."
+
+#: crates/app/src/screens/doodles.rs
+msgid "From {name}"
+msgstr "Von {name}"
+
+#: crates/app/src/screens/doodles.rs
+msgid "Delete"
+msgstr "Löschen"
+
+#: crates/app/src/screens/doodles.rs crates/app/src/screens/person.rs
+msgid "Keep"
+msgstr "Behalten"
+
+#: crates/app/src/screens/doodles.rs
+msgid "Newer"
+msgstr "Neuere"
+
+#: crates/app/src/screens/doodles.rs
+msgid "Older"
+msgstr "Ältere"
+
+#: crates/app/src/screens/doodles.rs
+msgid "Reply"
+msgstr "Antworten"
+
+#: crates/app/src/screens/doodles.rs
+msgid "Delete this doodle?"
+msgstr "Diese Zeichnung löschen?"
+
+#: crates/app/src/screens/draw.rs
+msgid "Eraser"
+msgstr "Radierer"
+
+#: crates/app/src/screens/draw.rs
+msgid "Undo"
+msgstr "Rück­gängig"
+
+#: crates/app/src/screens/draw.rs
+msgid "Clear"
+msgstr "Leeren"
+
+#: crates/app/src/screens/draw.rs
+msgid "Send"
+msgstr "Senden"
+
+#: crates/app/src/screens/draw.rs
+msgid "Nobody can get a doodle yet. Add someone first. Your drawing stays here."
+msgstr "Noch kann niemand eine Zeichnung bekommen. Füge zuerst jemanden hinzu. Deine Zeichnung bleibt hier."
+
+#: crates/app/src/screens/draw.rs
+msgid "Send to"
+msgstr "Senden an"
+
+#: crates/app/src/screens/home.rs
+msgid "Delivered to {name}."
+msgstr "An {name} zugestellt."
+
+#: crates/app/src/screens/home.rs
+msgid "{n} doodles delivered to {name}."
+msgstr "{n} Zeichnungen an {name} zugestellt."
+
+#: crates/app/src/screens/home.rs
+msgid "{name} didn't accept a doodle."
+msgstr "{name} hat eine Zeichnung nicht angenommen."
+
+#: crates/app/src/screens/home.rs
+msgid "{name} didn't accept {n} doodles."
+msgstr "{name} hat {n} Zeichnungen nicht angenommen."
+
+#: crates/app/src/screens/home.rs
+msgid "A doodle for {name} waited too long and was dropped. It may have arrived."
+msgstr "Eine Zeichnung für {name} hat zu lange gewartet und wurde verworfen. Vielleicht ist sie angekommen."
+
+#: crates/app/src/screens/home.rs
+msgid "{n} doodles for {name} waited too long and were dropped. They may have arrived."
+msgstr "{n} Zeichnungen für {name} haben zu lange gewartet und wurden verworfen. Vielleicht sind sie angekommen."
+
+#: crates/app/src/screens/home.rs
+msgid "{name} will get this when you're next on the same Wi-Fi"
+msgstr "{name} bekommt das, sobald ihr wieder im selben WLAN seid"
+
+#: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+msgid "Here"
+msgstr "Hier"
+
+#: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+msgid "New"
+msgstr "Neu"
+
+#: crates/app/src/screens/home.rs
+msgid "Waiting for {name} to confirm"
+msgstr "Warte auf die Bestätigung von {name}"
+
+#: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+msgid "Withdraw"
+msgstr "Zurückziehen"
+
+#: crates/app/src/screens/home.rs
+msgid "Doodles"
+msgstr "Zeichnungen"
+
+#: crates/app/src/screens/home.rs
+msgid "New: {name}"
+msgstr "Neu: {name}"
+
+#: crates/app/src/screens/home.rs
+msgid "You are hidden. Nothing is sent or received."
+msgstr "Du bist verborgen. Nichts wird gesendet oder empfangen."
+
+#: crates/app/src/screens/home.rs
+msgid "Stop hiding"
+msgstr "Wieder zeigen"
+
+#: crates/app/src/screens/home.rs
+msgid "This device has new keys, so earlier connections are gone. Add your people again."
+msgstr "Dieses Gerät hat neue Schlüssel, frühere Verbindungen sind weg. Füge deine Leute neu hinzu."
+
+#: crates/app/src/screens/home.rs
+msgid "OK"
+msgstr "OK"
+
+#: crates/app/src/screens/home.rs
+msgid "Connect with someone who sits next to you. Then you can send each other doodles. Start with “Add someone” on both devices."
+msgstr "Verbinde dich mit jemandem, der neben dir sitzt. Dann könnt ihr euch Zeichnungen schicken. Beginnt auf beiden Geräten mit „Jemanden hinzufügen“."
+
+#: crates/app/src/screens/home.rs crates/app/src/screens/person.rs
+msgid "Draw a doodle"
+msgstr "Etwas zeichnen"
+
+#: crates/app/src/screens/home.rs
+msgid "Name: {name}"
+msgstr "Name: {name}"
+
+#: crates/app/src/screens/home.rs crates/app/src/screens/mod.rs crates/app/src/wl.rs
+msgid "Circles"
+msgstr "Circles"
+
+#: crates/app/src/screens/mod.rs
+msgid "just now"
+msgstr "gerade eben"
+
+#: crates/app/src/screens/mod.rs
+msgid "1 minute ago"
+msgstr "vor 1 Minute"
+
+#: crates/app/src/screens/mod.rs
+msgid "{n} minutes ago"
+msgstr "vor {n} Minuten"
+
+#: crates/app/src/screens/mod.rs
+msgid "1 hour ago"
+msgstr "vor 1 Stunde"
+
+#: crates/app/src/screens/mod.rs
+msgid "{n} hours ago"
+msgstr "vor {n} Stunden"
+
+#: crates/app/src/screens/mod.rs
+msgid "1 day ago"
+msgstr "vor 1 Tag"
+
+#: crates/app/src/screens/mod.rs
+msgid "{n} days ago"
+msgstr "vor {n} Tagen"
+
+#: crates/app/src/screens/mod.rs
+msgid "Circles can't start."
+msgstr "Circles kann nicht starten."
+
+#: crates/app/src/screens/mod.rs
+msgid "Starting Circles…"
+msgstr "Circles startet…"
+
+#: crates/app/src/screens/person.rs
+msgid "Remove {name}?"
+msgstr "{name} entfernen?"
+
+#: crates/app/src/screens/person.rs
+msgid "They aren't told. What still waits for them is deleted."
+msgstr "Die andere Person erfährt davon nichts. Was noch auf sie wartet, wird gelöscht."
+
+#: crates/app/src/screens/person.rs
+msgid "Remove"
+msgstr "Entfernen"
+
+#: crates/app/src/screens/person.rs
+msgid "Calls themselves {name}"
+msgstr "Nennt sich {name}"
+
+#: crates/app/src/screens/person.rs
+msgid "Doodles: on"
+msgstr "Zeichnungen: an"
+
+#: crates/app/src/screens/person.rs
+msgid "Doodles: off"
+msgstr "Zeichnungen: aus"
+
+#: crates/app/src/screens/person.rs
+msgid "Turn off"
+msgstr "Ausschalten"
+
+#: crates/app/src/screens/person.rs
+msgid "Turn on"
+msgstr "Einschalten"
+
+#: crates/app/src/screens/person.rs
+msgid "A doodle, {when}"
+msgstr "Eine Zeichnung, {when}"
+
+#: crates/app/src/screens/person.rs
+msgid "Rename"
+msgstr "Umbenennen"
+
+#: crates/app/src/screens/person.rs
+msgid "Your name"
+msgstr "Dein Name"
+
+#: crates/app/src/screens/person.rs
+msgid "Others see this name when you add someone."
+msgstr "Diesen Namen sehen andere, wenn du jemanden hinzufügst."
+
+#: crates/app/src/screens/person.rs
+msgid "Only you see this name. They call themselves {name}."
+msgstr "Diesen Namen siehst nur du. Selbst gewählt ist: {name}."
+
+#: crates/app/src/screens/person.rs
+msgid "Save"
+msgstr "Speichern"
+
+#: crates/app/src/screens/person.rs
+msgid "Use their name"
+msgstr "Selbstgewählten Namen nehmen"
+
+#: crates/app/src/state.rs
+msgid "Someone"
+msgstr "Jemand"
+
+#: crates/app/src/ui.rs
+msgid "Previous"
+msgstr "Vorherige"
+
+#: crates/app/src/ui.rs
+msgid "More"
+msgstr "Mehr"

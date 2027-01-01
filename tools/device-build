@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/device-build ARCH CMD...: a command in Alpine for another processor (aarch64 or armv7), as on
+# the devices. Emulated, so the first build is slow. What it builds is in
+# ~/.cache/glassine/circles/ARCH/target/release.
+set -eu
+arch=$1
+shift
+case $arch in
+aarch64) p=linux/arm64 ;;
+armv7) p=linux/arm/v7 ;;
+*) echo "aarch64 or armv7" >&2; exit 2 ;;
+esac
+dir=$(cd "$(dirname "$0")/.." && pwd)
+c=${CIRCLES_CACHE:-$HOME/.cache/glassine/circles}/$arch
+mkdir -p "$c"
+if ! docker image inspect "circles-$arch" >/dev/null 2>&1; then
+	docker build --platform "$p" -t "circles-$arch" -f "$dir/tools/build.Dockerfile" "$dir/tools"
+fi
+exec docker run --rm --init --platform "$p" --memory 5g --cpus "${CPUS:-6}" --user "$(id -u):$(id -g)" \
+	${CIRCLES_DOCKER:-} -v "$dir:/w" -v "$c:/c" -w /w -e HOME=/tmp -e CARGO_HOME=/c/cargo \
+	-e CARGO_TARGET_DIR=/c/target -e CARGO_BUILD_JOBS=6 "circles-$arch" "$@"

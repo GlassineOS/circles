@@ -119,9 +119,9 @@ crates.io on 2026-12-31.
 | Discovery | mDNS/DNS-SD, `mdns-sd` 0.23.1, in `circles-outside` | no | widely supported; brings a thread of its own, no async | a multicast packet of our own |
 | Wire encoding | CBOR, strict profile: limits before allocation, no duplicate keys. Crate not chosen; the prototype's `ciborium` isn't strict | no | compact, has byte strings | Protobuf |
 | Storage | SQLite, `rusqlite` 0.44.0 bundled, WAL, `synchronous=FULL` | no | transactions | – |
-| Key storage | freedesktop Secret Service, `oo7` 0.7.3 | interface yes | organization decision; async, so wrapped | blocking `zbus` |
+| Key storage | freedesktop Secret Service, `oo7` 0.7.3. **Now: the account's database**, in a folder only the account can enter, because the e-reader has no Secret Service | interface yes | organization decision; async, so wrapped | blocking `zbus` |
 | App to service | JSON lines on a Unix socket, `SO_PEERCRED` | yes | same as our assistant service | D-Bus |
-| Start | session D-Bus activation, `zbus` | yes | no systemd | session autostart |
+| Start | with the session (`/etc/glassine/sway.d`): what waits has to arrive without the app being opened | yes | no systemd | session D-Bus activation |
 | App UI | our `glassine-ui` with cairo on Wayland | yes | e-ink aware | GTK 4 |
 | Sandboxing | Landlock (`landlock` 0.4.8) and seccomp with `libseccomp`, a C library that knows 32-bit ARM (`seccompiler` doesn't). Both are needed. From ABI 9 Landlock also refuses the session's sockets; the service won't start without that | no | P8 | `bubblewrap`, which is in the images |
 | Packaging | Alpine `apk` for three architectures | yes | | – |
@@ -204,8 +204,8 @@ nothing to do, it sends an opening between two throwaway keys, which looks the s
 
 ### Doodles
 
-No image codec: 1024 × 1024, 4 bits per pixel, a 16-colour palette, uncompressed, fixed header.
-About 512 KiB, always the same size.
+No image codec: 1024 × 1024 grey pixels of 4 bits, uncompressed, no header: 512 KiB, always the same
+size ([service.md](service.md)).
 
 ### Versions
 
