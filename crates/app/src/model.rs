@@ -5,6 +5,7 @@
 use crate::doodle::{self, Area, Canvas, Grey};
 use crate::edit::Edit;
 use crate::link::{Msg, Out};
+use crate::pick::Pick;
 use crate::state::{Stage, State};
 use crate::ui::Action;
 use serde_json::{json, Value};
@@ -35,6 +36,10 @@ pub enum Page {
     Choose,
     View(String),
     Person(String),
+    /// what was sent and came, and how it went
+    Status,
+    /// files to send
+    Pick,
     /// the name field: our own (None) or ours for a link
     Name(Option<String>),
 }
@@ -98,6 +103,11 @@ pub struct Model {
     n: u64,
     /// the number of a `doodle-send` that isn't answered yet
     pub sending: Option<u64>,
+    pub pick: Pick,
+    /// the same for `file-send`
+    pub sending_files: Option<u64>,
+    /// and for `file-accept`
+    accepting: Option<u64>,
     pub out: Vec<Out>,
 }
 
@@ -128,6 +138,9 @@ impl Default for Model {
             asked: HashMap::new(),
             n: 0,
             sending: None,
+            pick: Pick::default(),
+            sending_files: None,
+            accepting: None,
             out: Vec::new(),
         }
     }
@@ -215,6 +228,7 @@ impl Model {
     fn back(&mut self) {
         match self.page.clone() {
             Page::Choose => self.go(Page::Draw),
+            Page::Pick => self.go(Page::Person(self.pick.to.clone())),
             Page::Name(_) => {
                 let to = self.back.clone();
                 self.go(to);
@@ -253,7 +267,14 @@ impl Model {
             A::ShowAgain => {
                 self.command(json!({"do": "hide", "on": false}));
             }
-            A::NewsOk => {
+            A::OpenStatus => self.go(Page::Status),
+            A::ClearStatus => {
+                let here = |i: &&crate::state::FileIn| i.state == crate::state::InState::Here;
+                let ids: Vec<String> =
+                    self.state.iter().flat_map(|s| s.files.iter().filter(here)).map(|i| i.id.clone()).collect();
+                for id in ids {
+                    self.command(json!({"do": "file-forget", "id": id}));
+                }
                 self.command(json!({"do": "outbox-clear"}));
             }
             A::Person(id) => self.go(Page::Person(id)),
@@ -355,6 +376,33 @@ impl Model {
             A::Rename(id) => self.open_name(Some(id)),
             A::Doodles(id, on) => {
                 self.command(json!({"do": "link-cap", "link": id, "cap": crate::state::DOODLE_CAP, "on": on}));
+            }
+            A::Files(id, on) => {
+                self.command(json!({"do": "link-cap", "link": id, "cap": crate::state::FILE_CAP, "on": on}));
+            }
+            A::PickFor(id) => {
+                let home = std::env::var_os("HOME").map_or("/".into(), std::path::PathBuf::from);
+                let dir = if self.pick.dir.is_dir() { self.pick.dir.clone() } else { home };
+                self.pick = Pick { to: id, ..Pick::default() };
+                self.pick.open(&dir);
+                self.go(Page::Pick);
+            }
+            A::Folder(path) => {
+                self.pick.open(path.as_ref());
+                self.body_page = 0;
+            }
+            A::Mark(path) => self.pick.mark(path),
+            A::SendFiles => {
+                if self.sending_files.is_none() && !self.pick.chosen.is_empty() && self.conn == Conn::Up {
+                    let v = json!({"do": "file-send", "links": [self.pick.to], "paths": self.pick.chosen});
+                    self.sending_files = Some(self.command(v));
+                }
+            }
+            A::FileYes(id) => {
+                self.accepting = Some(self.command(json!({"do": "file-accept", "id": id})));
+            }
+            A::FileNo(id) => {
+                self.command(json!({"do": "file-decline", "id": id}));
             }
             A::OutWithdraw(id) => {
                 self.command(json!({"do": "outbox-withdraw", "id": id}));
@@ -477,6 +525,7 @@ impl Model {
                 self.conn = Conn::Starting;
                 self.asked.clear();
                 self.sending = None;
+                self.sending_files = None;
             }
             Msg::CantStart => self.conn = Conn::Failed,
             Msg::State(v) => self.on_state(State::parse(&v), now),
@@ -489,9 +538,28 @@ impl Model {
                     self.go(Page::Home);
                     self.notice = Some(tr!("Sent.").to_string());
                 }
+                if self.sending_files == Some(n) {
+                    self.sending_files = None;
+                    self.pick.chosen.clear();
+                    if self.page == Page::Pick {
+                        self.back();
+                    }
+                }
             }
             Msg::Error(n, why) => {
                 self.asked.remove(&n);
+                let files = self.sending_files == Some(n);
+                if files || self.accepting == Some(n) {
+                    (self.sending_files, self.accepting) = (self.sending_files.filter(|x| *x != n), None);
+                    let text = match why.as_str() {
+                        "room" => tr!("There isn't enough room on this device."),
+                        "full" => tr!("Too much is waiting already. Withdraw something, then send again."),
+                        "no-file" => tr!("One of the files is gone or can't be read. Nothing was sent."),
+                        _ if files => tr!("That couldn't be sent."),
+                        _ => tr!("That didn't work."),
+                    };
+                    self.notice = Some(text.to_string());
+                }
                 if self.sending == Some(n) {
                     self.sending = None;
                     self.notice = Some(if why == "full" {
@@ -518,6 +586,7 @@ impl Model {
         let gone = match &self.page {
             Page::View(id) => !s.doodles.iter().any(|d| d.id == *id),
             Page::Person(id) | Page::Name(Some(id)) => s.link(id).is_none(),
+            Page::Pick => s.link(&self.pick.to).is_none(),
             _ => false,
         };
         self.state = Some(s);
@@ -654,6 +723,33 @@ mod tests {
         m.ink_up(Device::Pointer);
         assert_eq!(m.ink_down(Device::Touch(2), (20.0, 20.0)), Area::default());
         assert_eq!(m.canvas.image.px[500 * 1024 + 500], 0);
+    }
+
+    #[test]
+    fn files_are_picked_and_sent_once() {
+        let mut m = Model::default();
+        m.on_msg(Msg::Up, Instant::now());
+        state(
+            &mut m,
+            json!({"links": [{"id": "a", "name": "Lena", "active": true, "caps": {"org.glassine.File": true}}]}),
+        );
+        m.act(Action::Person("a".into()));
+        m.act(Action::PickFor("a".into()));
+        m.act(Action::SendFiles);
+        assert!(sent(&mut m).is_empty());
+        m.act(Action::Mark("/x/a".into()));
+        m.act(Action::Mark("/x/b".into()));
+        m.act(Action::Mark("/x/b".into()));
+        m.act(Action::SendFiles);
+        m.act(Action::SendFiles);
+        let out = sent(&mut m);
+        assert_eq!((out.len(), &out[0]["links"], &out[0]["paths"]), (1, &json!(["a"]), &json!(["/x/a"])));
+        m.on_msg(Msg::Error(out[0]["n"].as_u64().unwrap(), "room".into()), Instant::now());
+        assert!(m.page == Page::Pick && m.notice.is_some() && m.pick.chosen.len() == 1);
+        m.act(Action::SendFiles);
+        let n = sent(&mut m)[0]["n"].as_u64().unwrap();
+        m.on_msg(Msg::Ok(n), Instant::now());
+        assert!(m.page == Page::Person("a".into()) && m.pick.chosen.is_empty());
     }
 
     #[test]

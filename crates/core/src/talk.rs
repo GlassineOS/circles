@@ -3,10 +3,12 @@
 //! What has to outlive it is in the store.
 
 use crate::cbor::{message, open, Value, Value::*};
-use crate::store::{now, Id, Ring, Store};
+use crate::files::{self, Part};
+use crate::store::{name_in, now, Cap, Id, Ring, Store, QUESTIONS};
 use crate::{err, hash, Res};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::FileExt;
 
 const CHUNK: usize = 60_000;
 /// Asked for at once. At most 256 KiB are allowed.
@@ -17,6 +19,7 @@ const IDS_IN_ONE: usize = 2000;
 const MOST_IDS: usize = 1000;
 const MOST_MESSAGES: u32 = 10_000;
 const TRIES: u32 = 3;
+const ABOUT: usize = 1024;
 
 pub struct Talk {
     link: i64,
@@ -38,8 +41,8 @@ pub struct Talk {
     said_idle: bool,
     heard_idle: bool,
     count: u32,
-    /// something new is in the inbox
-    pub arrived: bool,
+    /// Something new is in the inbox, or (true) a file is asked about: its capability.
+    pub news: Vec<(String, bool)>,
 }
 
 fn refused(id: &Id, why: &str) -> Vec<u8> {
@@ -66,7 +69,7 @@ impl Talk {
             said_idle: false,
             heard_idle: false,
             count: 0,
-            arrived: false,
+            news: vec![],
         };
         let out = if first { vec![t.hello(db)?] } else { vec![] };
         Ok((t, out))
@@ -124,13 +127,15 @@ impl Talk {
         self.met = true;
         let mut ids: Vec<Value> = vec![];
         let mut offers = vec![];
-        let q = "SELECT id,cap,major,len,hash FROM outbox WHERE link=? AND state='waiting' ORDER BY len,rowid";
+        let q = "SELECT id,cap,major,len,hash,about FROM outbox WHERE link=? AND state='waiting' ORDER BY len,rowid";
         let mut s = db.db.prepare(q).map_err(err)?;
         let mut rows = s.query([self.link]).map_err(err)?;
         while let Some(r) = rows.next().map_err(err)? {
             let id: Id = r.get(0).map_err(err)?;
             let (cap, major): (String, u64) = (r.get(1).map_err(err)?, r.get(2).map_err(err)?);
             let (len, hash): (u64, Vec<u8>) = (r.get(3).map_err(err)?, r.get(4).map_err(err)?);
+            let about: Option<Vec<u8>> = r.get(5).map_err(err)?;
+            let about = about.map_or(Ok(Map(vec![])), |a| Value::read(&a))?;
             ids.push(Bytes(id.to_vec()));
             if self.both.contains(&(cap.clone(), major)) {
                 self.open_here.insert(id);
@@ -142,7 +147,7 @@ impl Talk {
                         ("major", Uint(major)),
                         ("len", Uint(len)),
                         ("hash", Bytes(hash)),
-                        ("about", Map(vec![])),
+                        ("about", about),
                     ],
                 ));
             }
@@ -179,7 +184,12 @@ impl Talk {
             "ack" => self.acked(db, &m)?,
             "refused" => self.was_refused(db, &m)?,
             "later" => {
-                self.open_here.remove(&m.fixed("id")?);
+                // the other side comes back to it when its person has answered
+                let id: Id = m.fixed("id")?;
+                self.open_here.remove(&id);
+                db.db
+                    .execute("UPDATE outbox SET later=1 WHERE link=? AND id=?", params![self.link, id])
+                    .map_err(err)?;
                 vec![]
             }
             "gone" => self.gone(db, &m.fixed("id")?)?,
@@ -233,7 +243,7 @@ impl Talk {
             self.named_all = true;
             // what the sender doesn't name, it will never offer again
             let t = db.db.unchecked_transaction().map_err(err)?;
-            for table in ["stored", "coming"] {
+            for table in ["stored", "coming", "declined"] {
                 let ids: Vec<Id> = {
                     let mut s = t.prepare(&format!("SELECT id FROM {table} WHERE link=?")).map_err(err)?;
                     let v = s.query_map([self.link], |r| r.get(0)).map_err(err)?;
@@ -246,6 +256,7 @@ impl Talk {
             }
             db.step()?;
             t.commit().map_err(err)?;
+            db.sweep();
         }
         Ok(out)
     }
@@ -259,7 +270,9 @@ impl Talk {
         let (id, hash): (Id, [u8; 32]) = (m.fixed("id")?, m.fixed("hash")?);
         let (cap, major, len) = (m.text("cap")?.to_string(), m.uint("major")?, m.uint("len")?);
         let Map(about) = m.get("about")? else { return Err("bad about".into()) };
-        if about.len() > 64 {
+        let mut kept = vec![];
+        Map(about.clone()).write(&mut kept);
+        if about.len() > 64 || kept.len() > ABOUT {
             return Err("bad about".into());
         }
         if self.heard_idle {
@@ -288,9 +301,39 @@ impl Talk {
         if !(c.least..=c.most).contains(&len) {
             return Ok(vec![refused(&id, if len > c.most { "too-big" } else { "damaged" })]);
         }
-        let q = "INSERT OR IGNORE INTO coming VALUES(?,?,?,?,?,0)";
-        db.db.execute(q, params![self.link, id, cap, len, hash]).map_err(err)?;
+        let at = params![self.link, id];
+        if db.db.execute("UPDATE declined SET told=1 WHERE link=? AND id=?", at).map_err(err)? > 0 {
+            return Ok(vec![refused(&id, "declined")]);
+        }
+        let q = "SELECT yes,have FROM coming WHERE link=? AND id=?";
+        let f = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?));
+        let row: Option<(bool, u64)> = db.db.query_row(q, at, f).optional().map_err(err)?;
+        let later = || Ok(vec![message("later", vec![("id", Bytes(id.to_vec()))])]);
+        if row.is_some_and(|(yes, _)| !yes) {
+            return later();
+        }
+        let ring = db.link(self.link)?.ok_or("no such link")?.ring;
+        let ask = row.is_none() && db.asks(c, ring, len)?;
+        // where there is no room, the person hears of it with the question
+        if c.file && !ask && db.room()?.0 < len - row.map_or(0, |r| r.1).min(len) {
+            db.db.execute("DELETE FROM coming WHERE link=? AND id=?", at).map_err(err)?;
+            db.sweep();
+            return Ok(vec![refused(&id, "no-room")]);
+        }
+        if ask {
+            let q = "SELECT count(*) FROM coming WHERE link=? AND NOT yes";
+            if db.db.query_row(q, [self.link], |r| r.get::<_, u32>(0)).map_err(err)? >= QUESTIONS {
+                return Ok(vec![refused(&id, "too-many")]);
+            }
+        }
+        let q = "INSERT OR IGNORE INTO coming(link,id,cap,len,hash,bad,about,made,yes) VALUES(?,?,?,?,?,0,?,?,?)";
+        let about = c.file.then_some(kept);
+        db.db.execute(q, params![self.link, id, cap, len, hash, about, now(), !ask]).map_err(err)?;
         db.step()?;
+        if ask {
+            self.news.push((cap, true));
+            return later();
+        }
         if self.now.is_none_or(|(n, _)| n != id) {
             self.offered.insert(id, len);
         }
@@ -301,9 +344,55 @@ impl Talk {
         }
     }
 
+    /// The capability of what is coming, if its content is a file.
+    fn file<'a>(&self, db: &'a Store, id: &Id) -> Res<Option<&'a Cap>> {
+        let q = "SELECT cap FROM coming WHERE link=? AND id=?";
+        let cap: String = db.db.query_row(q, params![self.link, id], |r| r.get(0)).map_err(err)?;
+        Ok(db.caps.iter().find(|c| c.id == cap && c.file))
+    }
+
+    /// Opens what is there of a file, if it isn't open.
+    fn part(&self, db: &Store, id: &Id) -> Res<u64> {
+        let f = db.files.as_ref().ok_or("no files")?;
+        let mut p = db.part.borrow_mut();
+        if let Some(p) = p.as_ref().filter(|p| p.of == (self.link, *id)) {
+            return Ok(p.have);
+        }
+        *p = None;
+        let q = "SELECT have,len FROM coming WHERE link=? AND id=?";
+        let (have, len) = db
+            .db
+            .query_row(q, params![self.link, id], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?)))
+            .map_err(err)?;
+        let new = Part::open(&f.part(self.link, id), (self.link, *id), have, len)?;
+        files::sync_folder(&f.into)?;
+        let have = new.have;
+        *p = Some(new);
+        Ok(have)
+    }
+
     fn have(&self, db: &Store, id: &Id) -> Res<u64> {
+        if self.file(db, id)?.is_some() {
+            return match self.moved(db, id)? {
+                Some((_, len)) => Ok(len),
+                None => self.part(db, id),
+            };
+        }
         let q = "SELECT coalesce(sum(length(data)),0) FROM part WHERE link=? AND id=?";
         db.db.query_row(q, params![self.link, id], |r| r.get(0)).map_err(err)
+    }
+
+    /// A file that got its name before the power failed, but isn't in the inbox: where, and its length.
+    fn moved(&self, db: &Store, id: &Id) -> Res<Option<(String, u64)>> {
+        let f = db.files.as_ref().ok_or("no files")?;
+        let q = "SELECT target,len,hash FROM coming WHERE link=? AND id=?";
+        let g = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        let (to, len, want): (Option<String>, u64, [u8; 32]) =
+            db.db.query_row(q, params![self.link, id], g).map_err(err)?;
+        let Some(to) = to.filter(|_| !f.part(self.link, id).exists()) else { return Ok(None) };
+        let p = f.into.join(&to);
+        let there = std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() == len);
+        Ok((there && files::hash_of(&p, len)? == want).then_some((to, len)))
     }
 
     /// Asks for the next piece: of what is being fetched, else of the smallest offered. One message
@@ -345,9 +434,19 @@ impl Talk {
         if len == 0 || len > MOST_WANTED {
             return Err("bad want".into());
         }
-        let q = "SELECT cap, substr(body,?,?) FROM outbox WHERE link=? AND id=? AND state='waiting'";
-        let f = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?));
+        let q = "SELECT cap, coalesce(substr(body,?,?),x''), body IS NULL
+            FROM outbox WHERE link=? AND id=? AND state='waiting'";
+        let f = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, bool>(2)?));
         let row = db.db.query_row(q, params![from + 1, len, self.link, id], f).optional().map_err(err)?;
+        let row = row.map(|(c, data, file)| {
+            if !file {
+                return (c, data);
+            }
+            let mut b = vec![0; len as usize];
+            let p = db.files.as_ref().map(|f| f.sent(&id)).unwrap_or_default();
+            let r = std::fs::File::open(p).and_then(|f| f.read_exact_at(&mut b, from));
+            (c, r.map(|_| b).unwrap_or_default())
+        });
         let Some((cap, data)) = row.filter(|(c, _)| db.is_on(self.link, c).unwrap_or(false)) else {
             self.open_here.remove(&id);
             return Ok(vec![message("gone", vec![("id", Bytes(id.to_vec()))])]);
@@ -355,6 +454,9 @@ impl Talk {
         if data.len() as u64 != len || !self.both.iter().any(|(c, _)| *c == cap) {
             return Err("bad want".into());
         }
+        db.moves(&id, from + len);
+        let q = "UPDATE outbox SET later=0 WHERE link=? AND id=? AND later";
+        db.db.execute(q, params![self.link, id]).map_err(err)?;
         let f = |(i, c): (usize, &[u8])| {
             let at = from + (i * CHUNK) as u64;
             message("chunk", vec![("id", Bytes(id.to_vec())), ("from", Uint(at)), ("data", Bytes(c.to_vec()))])
@@ -370,7 +472,21 @@ impl Talk {
         if id != now || from != have || data.is_empty() || data.len() > CHUNK || end > to {
             return Err("a chunk nobody asked for".into());
         }
-        db.db.execute("INSERT INTO part VALUES(?,?,?,?)", params![self.link, id, from, data]).map_err(err)?;
+        if self.file(db, &id)?.is_some() {
+            let mut p = db.part.borrow_mut();
+            let p = p.as_mut().filter(|p| p.of == (self.link, id)).ok_or("no such file")?;
+            p.add(data)?;
+            db.step()?;
+            if end == to {
+                // first the bytes, then how many
+                p.sync()?;
+                let q = "UPDATE coming SET have=? WHERE link=? AND id=?";
+                db.db.execute(q, params![end, self.link, id]).map_err(err)?;
+            }
+            db.moves(&id, end);
+        } else {
+            db.db.execute("INSERT INTO part VALUES(?,?,?,?)", params![self.link, id, from, data]).map_err(err)?;
+        }
         db.step()?;
         if end == to {
             self.next(db)
@@ -381,6 +497,7 @@ impl Talk {
 
     fn gone(&mut self, db: &Store, id: &Id) -> Res<Vec<Vec<u8>>> {
         db.db.execute("DELETE FROM coming WHERE link=? AND id=?", params![self.link, id]).map_err(err)?;
+        db.sweep();
         self.offered.remove(id);
         if self.now.is_some_and(|(n, _)| n == *id) {
             self.now = None;
@@ -398,25 +515,29 @@ impl Talk {
         if ours.is_some_and(|h| h != hash) {
             return Err("an ack for other content".into());
         }
-        self.settle(db, &id, "delivered")
+        self.settle(db, &id, "delivered", None)
     }
 
     fn was_refused(&mut self, db: &Store, m: &Value) -> Res<Vec<Vec<u8>>> {
-        m.text("why")?;
-        self.settle(db, &m.fixed("id")?, "refused")
+        let why = m.text("why")?;
+        self.settle(db, &m.fixed("id")?, "refused", Some(why).filter(|w| w.len() < 32))
     }
 
     /// It leaves the outbox; how it went stays for the person to see.
-    fn settle(&mut self, db: &Store, id: &Id, state: &str) -> Res<Vec<Vec<u8>>> {
-        let q = "UPDATE outbox SET state=?, body=NULL, made=? WHERE link=? AND id=? AND state='waiting'";
-        db.db.execute(q, params![state, now(), self.link, id]).map_err(err)?;
+    fn settle(&mut self, db: &Store, id: &Id, state: &str, why: Option<&str>) -> Res<Vec<Vec<u8>>> {
+        let q = "UPDATE outbox SET state=?, why=?, body=NULL, made=? WHERE link=? AND id=? AND state='waiting'";
+        db.db.execute(q, params![state, why, now(), self.link, id]).map_err(err)?;
         self.open_here.remove(id);
         db.step()?;
+        db.sweep();
         Ok(vec![])
     }
 
     /// All bytes are there: checks and stores, in one transaction. `None`: fetch it again.
     fn finish(&mut self, db: &Store, id: &Id) -> Res<Option<Vec<u8>>> {
+        if self.file(db, id)?.is_some() {
+            return self.finish_file(db, id);
+        }
         let at = params![self.link, id];
         let q = "SELECT cap,len,hash,bad FROM coming WHERE link=? AND id=?";
         let f = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
@@ -440,21 +561,83 @@ impl Talk {
         t.execute("DELETE FROM coming WHERE link=? AND id=?", at).map_err(err)?;
         let on = db.is_on(self.link, &cap)?;
         let answer = if good && on {
-            let q = "INSERT INTO inbox(id,link,cap,made,seen,body) VALUES(?,?,?,?,0,?)";
-            t.execute(q, params![id, self.link, cap, now(), data]).map_err(err)?;
-            t.execute("INSERT INTO stored VALUES(?,?,?,?,?)", params![self.link, id, cap, len, want]).map_err(err)?;
-            let keep = db.caps.iter().find(|c| c.id == cap).map_or(u32::MAX, |c| c.keep);
-            let q = "DELETE FROM inbox WHERE rowid IN
-                (SELECT rowid FROM inbox WHERE link=? AND cap=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)";
-            t.execute(q, params![self.link, cap, keep]).map_err(err)?;
+            self.keep(db, &t, id, (&cap, len, &want), &data)?;
             ack(id, &want)
         } else {
             refused(id, if on { "damaged" } else { "off" })
         };
         db.step()?; // the transaction is dropped here: it never was
         t.commit().map_err(err)?;
-        self.arrived |= good && on;
+        if good && on {
+            self.news.push((cap, false));
+        }
         db.step()?; // stored, but the other side doesn't hear of it
         Ok(Some(answer))
+    }
+
+    fn keep(&self, db: &Store, t: &Transaction, id: &Id, of: (&str, u64, &[u8; 32]), body: &[u8]) -> Res<()> {
+        let (cap, len, hash) = of;
+        let q = "INSERT INTO inbox(id,link,cap,made,seen,body,len) VALUES(?,?,?,?,0,?,?)";
+        t.execute(q, params![id, self.link, cap, now(), body, len]).map_err(err)?;
+        t.execute("INSERT INTO stored VALUES(?,?,?,?,?)", params![self.link, id, cap, len, hash]).map_err(err)?;
+        let keep = db.caps.iter().find(|c| c.id == cap).map_or(u32::MAX, |c| c.keep);
+        let q = "DELETE FROM inbox WHERE rowid IN
+            (SELECT rowid FROM inbox WHERE link=? AND cap=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)";
+        t.execute(q, params![self.link, cap, keep]).map_err(err)?;
+        Ok(())
+    }
+
+    /// The same for a file. The name it will get is written down before it gets it: so a file that has
+    /// its name when the power fails is found again, and doesn't come twice.
+    fn finish_file(&mut self, db: &Store, id: &Id) -> Res<Option<Vec<u8>>> {
+        let at = params![self.link, id];
+        let f = db.files.as_ref().ok_or("no files")?;
+        let q = "SELECT cap,len,hash,bad,about FROM coming WHERE link=? AND id=?";
+        let g = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        let (cap, len, want, bad, about): (String, u64, [u8; 32], u32, Option<Vec<u8>>) =
+            db.db.query_row(q, at, g).map_err(err)?;
+        let on = db.is_on(self.link, &cap)?;
+        let mut to = self.moved(db, id)?.map(|m| m.0);
+        if to.is_none() {
+            self.part(db, id)?;
+            let p = db.part.borrow_mut().take().ok_or("no such file")?;
+            if p.hash() != want || !on {
+                let again = on && bad + 1 < TRIES;
+                let q = if again {
+                    "UPDATE coming SET bad=bad+1, have=0 WHERE link=? AND id=?"
+                } else {
+                    "DELETE FROM coming WHERE link=? AND id=?"
+                };
+                db.db.execute(q, at).map_err(err)?;
+                db.sweep();
+                return Ok((!again).then(|| refused(id, if on { "damaged" } else { "off" })));
+            }
+            p.sync()?;
+            let name = name_in(&about.unwrap_or_default());
+            for i in 0..10_000 {
+                let n = files::candidate(&name, i);
+                if std::fs::symlink_metadata(f.into.join(&n)).is_ok() {
+                    continue;
+                }
+                let q = "UPDATE coming SET target=? WHERE link=? AND id=?";
+                db.db.execute(q, params![n, self.link, id]).map_err(err)?;
+                db.step()?;
+                if files::move_new(&f.part(self.link, id), &f.into.join(&n))? {
+                    to = Some(n);
+                    break;
+                }
+            }
+            db.step()?;
+        }
+        let to = to.ok_or("no free name")?;
+        files::sync_folder(&f.into)?;
+        let t = db.db.unchecked_transaction().map_err(err)?;
+        t.execute("DELETE FROM coming WHERE link=? AND id=?", at).map_err(err)?;
+        self.keep(db, &t, id, (&cap, len, &want), to.as_bytes())?;
+        db.step()?;
+        t.commit().map_err(err)?;
+        self.news.push((cap, false));
+        db.step()?;
+        Ok(Some(ack(id, &want)))
     }
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The page of one person, and the page on which a name is written.
 
-use super::home::{card, outcome, waits};
-use super::{ago, Frame};
+use super::home::card;
+use super::{status, Frame};
 use crate::model::Model;
-use crate::state::{OutState, State};
+use crate::state::State;
 use crate::ui::{Action, Btn, Colour, FontKind, Measure, Page, Rect, Scene};
 
 pub fn person(m: &mut dyn Measure, md: &Model, s: &State, id: &str, f: Frame) -> Scene {
@@ -29,33 +29,27 @@ pub fn person(m: &mut dyn Measure, md: &Model, s: &State, id: &str, f: Frame) ->
         tags.push(tr!("Calls themselves {name}", name = l.name));
     }
     p.para(&tags.join(" · "), FontKind::Small, Colour::Sub);
-    let toggle = if l.doodles { tr!("Doodles: on") } else { tr!("Doodles: off") };
-    let change = if l.doodles { tr!("Turn off") } else { tr!("Turn on") };
-    p.block(|b, x, w| {
-        card(
-            b,
-            x,
-            w,
-            &[(toggle.to_string(), FontKind::Body, Colour::Ink)],
-            vec![Btn::new(change, Action::Doodles(l.id.clone(), !l.doodles))],
-            None,
-        )
-    });
-    for o in s.outbox.iter().filter(|o| o.link == l.id) {
-        let (text, btns) = if o.state == OutState::Waiting {
-            (waits(&name), vec![Btn::new(tr!("Withdraw"), Action::OutWithdraw(o.id.clone()))])
-        } else {
-            (outcome(o.state, &name, 1), Vec::new())
-        };
-        let lines = [
-            (tr!("A doodle, {when}", when = ago(o.secs)), FontKind::Small, Colour::Sub),
-            (text, FontKind::Body, Colour::Ink),
-        ];
-        p.block(|b, x, w| card(b, x, w, &lines, btns, None));
+    let files = match (l.files, l.me) {
+        (false, _) => tr!("Files: off"),
+        (_, true) => tr!("Files: on"),
+        _ => tr!("Files: on. You are asked about each one."),
+    };
+    for (text, on, act) in [
+        (if l.doodles { tr!("Doodles: on") } else { tr!("Doodles: off") }, l.doodles, Action::Doodles as fn(_, _) -> _),
+        (files, l.files, Action::Files),
+    ] {
+        let change = Btn::new(if on { tr!("Turn off") } else { tr!("Turn on") }, act(l.id.clone(), !on));
+        p.block(|b, x, w| card(b, x, w, &[(text.to_string(), FontKind::Body, Colour::Ink)], vec![change], None));
+    }
+    for o in s.outbox.iter().filter(|o| o.link == l.id && o.open()) {
+        status::open(&mut p, o, &name);
     }
     let mut footer = Vec::new();
     if l.active && l.doodles {
         footer.push(Btn::primary(tr!("Draw a doodle"), Action::DrawFor(l.id.clone())));
+    }
+    if l.active && l.files {
+        footer.push(Btn::new(tr!("Send a file"), Action::PickFor(l.id.clone())));
     }
     footer.push(Btn::new(tr!("Rename"), Action::Rename(l.id.clone())));
     footer.push(Btn::new(tr!("Remove"), Action::Remove));

@@ -4,7 +4,7 @@
   tools/apptest TARGET_DIR OUT_DIR
 Needs docker, the image circles-app-live (tools/live/live.Dockerfile) and the debug build with the app's
 examples. Screenshots land in OUT_DIR. The app starts its service itself, as on a device."""
-import importlib.machinery, importlib.util, os, re, subprocess, sys, time
+import importlib.machinery, importlib.util, os, re, shutil, subprocess, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("nettest", os.path.join(here, "nettest"))
@@ -72,7 +72,7 @@ class Window:
 
     def shot(self, out):
         subprocess.run(["docker", "exec", "-e", "XDG_RUNTIME_DIR=/d/rt", "-e", "WAYLAND_DISPLAY=wayland-1", self.box, "grim", "/d/s.png"], check=True)
-        os.replace(f"{self.dir}/s.png", os.path.join(out, f"{self.name.lower()}-{len(os.listdir(out)):02}.png"))
+        shutil.move(f"{self.dir}/s.png", os.path.join(out, f"{self.name.lower()}-{len(os.listdir(out)):02}.png"))
 
 
 def main(target, out):
@@ -120,6 +120,25 @@ def main(target, out):
             y.shot(out)
             y.tap("Back")
             x.shot(out)
+        for x in (a, b):  # back to the first page, wherever it is
+            x.tap("Back") if any(h[2] == "Back" for h in x.hits()) else None
+        data = os.urandom(300_000)
+        open(f"{a.dir}/A book.epub", "wb").write(data)
+        a.tap(r"Person\("), a.tap(r"PickFor\("), a.tap(r'Mark\("/d/A book.epub"\)')
+        a.shot(out), a.tap("SendFiles")
+        b.wait(r"FileYes\("), b.shot(out)
+        t = time.time()
+        b.tap(r"FileYes\(")
+        got = f"{b.dir}/Downloads/A book.epub"
+        while not os.path.exists(got):
+            assert time.time() < t + 20, "the file didn't come"
+            time.sleep(.05)
+        assert open(got, "rb").read() == data
+        print(f"ok   a file, picked and accepted by tapping, is there after {time.time() - t:.1f} s")
+        time.sleep(1)
+        a.tap("Back")
+        for x in (a, b):
+            x.tap("OpenStatus"), x.shot(out)
     except Exception:
         for x in ("clara", "lena"):
             subprocess.run(f"docker logs {n.name}-{x} 2>&1 | tail -8; tail -3 {n.dir}/{x}/*.log", shell=True)

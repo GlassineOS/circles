@@ -11,14 +11,22 @@ fn german() -> bool {
     v.is_some_and(|v| v.starts_with("de"))
 }
 
-/// Names of links from whom a doodle came go in.
-pub fn start() -> Sender<String> {
-    let (tx, rx) = channel::<String>();
+/// What there is to tell about a link.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum What {
+    Doodle,
+    File,
+    Question,
+}
+
+/// Names of links from whom something came go in. A new one of the same kind replaces the last.
+pub fn start() -> Sender<(String, What)> {
+    let (tx, rx) = channel::<(String, What)>();
     std::thread::spawn(move || {
-        let mut ids: HashMap<String, u32> = HashMap::new();
+        let mut ids: HashMap<(String, What), u32> = HashMap::new();
         for who in rx {
             let old = ids.get(&who).copied().unwrap_or(0);
-            if let Ok(id) = send(&who, old) {
+            if let Ok(id) = send(&who.0, who.1, old) {
                 ids.insert(who, id);
             }
         }
@@ -26,9 +34,16 @@ pub fn start() -> Sender<String> {
     tx
 }
 
-fn send(who: &str, old: u32) -> zbus::Result<u32> {
+fn send(who: &str, what: What, old: u32) -> zbus::Result<u32> {
     let bus = zbus::blocking::Connection::session()?;
-    let title = if german() { format!("Eine Zeichnung von {who}") } else { format!("A doodle from {who}") };
+    let title = match (what, german()) {
+        (What::Doodle, true) => format!("Eine Zeichnung von {who}"),
+        (What::Doodle, false) => format!("A doodle from {who}"),
+        (What::File, true) => format!("Eine Datei von {who}"),
+        (What::File, false) => format!("A file from {who}"),
+        (What::Question, true) => format!("{who} möchte dir eine Datei schicken"),
+        (What::Question, false) => format!("{who} wants to send you a file"),
+    };
     let hints = HashMap::from([("desktop-entry", Value::from("org.glassine.Circles"))]);
     let name = "org.freedesktop.Notifications";
     let body = ("Circles", old, "org.glassine.Circles", title, "", Vec::<&str>::new(), hints, -1i32);

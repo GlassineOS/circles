@@ -18,11 +18,15 @@ After connecting, and after every change, the whole **state** (never more than 5
   "me": {"name": "Clara", "hidden": false, "new_keys": false},
   "links": [
     {"id": "3f…", "name": "Lena", "shown": "Lena", "ring": "friend", "active": true, "here": true,
-     "new": false, "caps": {"org.glassine.Doodle": true}, "waiting": 2}
+     "new": false, "caps": {"org.glassine.Doodle": true, "org.glassine.File": true}, "waiting": 2}
   ],
   "add": null,
   "doodles": [{"id": "ab…", "link": "3f…", "secs": 40, "seen": false}],
-  "outbox": [{"id": "cd…", "link": "3f…", "cap": "org.glassine.Doodle", "secs": 10, "state": "waiting"}]
+  "outbox": [{"id": "cd…", "link": "3f…", "cap": "org.glassine.Doodle", "secs": 10, "state": "waiting",
+    "name": null, "size": 524288, "have": null, "why": null}],
+  "files": [{"id": "ef…", "link": "3f…", "secs": 5, "state": "asks", "name": "book.epub", "size": 70000,
+    "have": 0, "moving": false}],
+  "folder": "Downloads"
 }}
 ```
 
@@ -32,8 +36,13 @@ After connecting, and after every change, the whole **state** (never more than 5
 - `active: false`: it waits for the other person to confirm. `here`: recognised on this network
   in this turn. `new`: a "Me" link younger than 7 days.
 - `doodles`: received, newest first. `secs`: how long ago, for outbox too.
-- `outbox`, newest first. `state`: `waiting`, or how it went: `delivered`, `refused`, `ended`.
-  Those stay until the person has seen them (`outbox-clear`), and for at most a day.
+- `outbox`, newest first. `state`: `waiting`, `asked` (the other person hasn't answered yet), or how
+  it went: `delivered`, `refused`, `ended`. Those stay until `outbox-clear`, and for at most a
+  week. `waiting` of a link doesn't count what is `asked`. `why` of `refused` is the
+  protocol's word: `declined`, `no-room`, `too-many` (20 questions wait there already) and others. `have`:
+  bytes that went over, while it moves. `name` is a file's; a doodle has none.
+- `files` from others. `state`: `asks` (the person has to answer), `coming` (accepted; `moving` if
+  right now), or `here`: it is in the folder that is called `folder`, under `name`.
 
 `add` is `null` while "Add someone" is closed. Else `{"stage": …}` with:
 
@@ -52,7 +61,8 @@ person's. After `add-confirm` `add` is `null`, and the link is there with `activ
 becomes `null` by itself after 5 minutes without use.
 
 Answers to a command: `{"ok": N}` or `{"error": N, "why": "…"}`, with the command's `n`. `why` is
-for the log, not for the person, except `full` (1000 messages wait already). `doodle-get` is
+for the log, not for the person, except `full` (1000 messages wait already), and for files `room`
+and `no-file`. The answer to `file-send` comes when the copies are made, which can take long. `doodle-get` is
 answered with `{"doodle": N, "data": "<base64>"}`.
 
 ## From the app
@@ -75,6 +85,10 @@ answered with `{"doodle": N, "data": "<base64>"}`.
 | `link-remove` | `link` | at once, and the other isn't told |
 | `doodle-send` | `links`: list of ids, `data`: base64 | |
 | `doodle-get`, `doodle-seen`, `doodle-delete` | `id` | |
+| `file-send` | `links`, `paths`: 1 to 100 absolute paths | all of them or none are copied |
+| `file-accept` | `id` of `files` | fails with `room` |
+| `file-decline` | `id` of `files` | also stops one that is `coming` |
+| `file-forget` | `id` of `files` | takes it off the list; the file stays |
 | `outbox-withdraw` | `id` | |
 | `outbox-clear` | – | forgets what was delivered, refused or ended |
 
@@ -86,3 +100,16 @@ Exactly 524,288 bytes: 1024 rows of 1024 grey pixels, 4 bits each, the left one 
 0 is black, 15 is white. There is no header. Another size is refused.
 
 Roles: `send` and `receive`. It has no `about`. It may wait 30 days.
+
+## A file (`org.glassine.File`, major version 1)
+
+Any bytes, also none, up to 1 TiB. Roles: `send` and `receive`. It may wait 30 days.
+
+`about` is `{"name": text}`. The receiver takes only the last part of it, without leading dots and
+characters that don't show, at most 200 bytes. If it is taken, the file becomes `name (2).txt`.
+
+From a friend each file is asked about first. From "me" it is taken without a question unless it
+is over 1 GiB or would leave less than a tenth of the storage free. The last 64 MiB are never used.
+
+It goes into the folder of `XDG_DOWNLOAD_DIR` in `user-dirs.dirs`, else `~/Downloads`. Until all of
+it is there, it is called `.circles-LINK-ID.part`. It is never opened.

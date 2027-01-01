@@ -4,14 +4,14 @@ Circles links people and their devices on a local network, so that they can send
 doodles and files: in the spirit of KDE Connect, but generic, and without an administrator or
 a server.
 
-**A first version, for trying out.** Linking and doodles work. Don't rely on it for anything secret:
+**A first version, for trying out.** Linking, doodles and files work. Don't rely on it for anything secret:
 nobody who knows cryptography has reviewed it.
 
 | Works | Not yet |
 |---|---|
-| linking two accounts by seven pictures | files |
-| doodles, also later when the other device was asleep or away | asking for the login password when linking as "Me" |
-| switching doodles off for someone, removing, hiding | keys in the Secret Service: they are in a file only the account can read |
+| linking two accounts by seven pictures | asking for the login password when linking as "Me" |
+| doodles and files, also later when the other device was asleep or away | keys in the Secret Service: they are in a file only the account can read |
+| switching doodles or files off for someone, removing, hiding | a helper that keeps messages for sleeping devices |
 | | new keys for an account, and noticing that a home was copied to another device |
 | | an administrator's switch for the whole device |
 
@@ -19,7 +19,7 @@ nobody who knows cryptography has reviewed it.
 |---|---|
 | [Spec 001](specs/001-linked-accounts/spec.md) | what the first step does and why: linking, doodles, files |
 | [The link protocol](docs/protocol.md) | every message, size and rule, and what is unsolved (section 12) |
-| [The service and the app](docs/service.md) | how the two speak, and the format of a doodle |
+| [The service and the app](docs/service.md) | how the two speak, and the formats of a doodle and a file |
 | [The tech stack](docs/tech-stack.md) | promises and their conditions, parts, doubts, questions for reviewers |
 | [What the prototype showed](docs/prototype.md) | results, and what isn't shown |
 | [The household step](docs/household.md) | notes for later, not a spec |

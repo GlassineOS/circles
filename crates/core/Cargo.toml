@@ -17,4 +17,5 @@ rusqlite = { version = "=0.44.0", features = ["bundled", "fallible_uint"] }
 hmac = "0.12"
 sha2 = "0.10"
 getrandom = "0.3"
+rustix = { version = "1", features = ["fs"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }

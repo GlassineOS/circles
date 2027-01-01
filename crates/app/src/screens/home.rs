@@ -1,47 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The first page: my name, what happened to what was sent, my people, the doodles that came.
+//! The first page: my name, files that wait for my yes, my people, the doodles that came. What was
+//! sent and how it went has a page of its own: on a small screen it would push the people away.
 
+use super::status::{file, waits};
 use super::Frame;
 use crate::model::Model;
-use crate::state::{Link, OutState, State};
+use crate::state::{InState, Link, State};
 use crate::ui::{Action, BoxKind, Btn, Builder, Colour, FontKind, Measure, Page, Rect, Scene, GAP};
 
 const INSIDE: f64 = 12.0;
 /// the side a small doodle likes to have
 const THUMB: f64 = 140.0;
-
-/// What happened to what was sent, a line for each person and kind.
-fn news(s: &State) -> Vec<String> {
-    let mut kinds: Vec<(OutState, &str, usize)> = Vec::new();
-    for o in s.outbox.iter().filter(|o| o.state != OutState::Waiting) {
-        match kinds.iter_mut().find(|k| k.0 == o.state && k.1 == o.link) {
-            Some(k) => k.2 += 1,
-            None => kinds.push((o.state, &o.link, 1)),
-        }
-    }
-    kinds.iter().map(|&(state, link, n)| outcome(state, &s.title(link), n)).collect()
-}
-
-/// How `n` doodles for `name` went, in words.
-pub fn outcome(state: OutState, name: &str, n: usize) -> String {
-    match (state, n) {
-        (OutState::Delivered, 1) => tr!("Delivered to {name}.", name = name),
-        (OutState::Delivered, _) => tr!("{n} doodles delivered to {name}.", n = n, name = name),
-        (OutState::Refused, 1) => tr!("{name} didn't accept a doodle.", name = name),
-        (OutState::Refused, _) => tr!("{name} didn't accept {n} doodles.", name = name, n = n),
-        (OutState::Ended, 1) => {
-            tr!("A doodle for {name} waited too long and was dropped. It may have arrived.", name = name)
-        }
-        (OutState::Ended, _) => {
-            tr!("{n} doodles for {name} waited too long and were dropped. They may have arrived.", n = n, name = name)
-        }
-        (OutState::Waiting, _) => waits(name),
-    }
-}
-
-pub fn waits(name: &str) -> String {
-    tr!("{name} will get this when you're next on the same Wi-Fi", name = name)
-}
 
 /// A card around `lines` (text, font, colour) with buttons under them.
 pub fn card(
@@ -146,23 +115,25 @@ pub fn home(m: &mut dyn Measure, md: &Model, s: &State, f: Frame) -> Scene {
         let lines = [(t.to_string(), FontKind::Body, Colour::Ink)];
         p.block(|b, x, w| card(b, x, w, &lines, Vec::new(), None));
     }
-    let news = news(s);
-    if !news.is_empty() {
-        let lines: Vec<_> = news.into_iter().map(|t| (t, FontKind::Body, Colour::Ink)).collect();
-        p.block(|b, x, w| card(b, x, w, &lines, vec![Btn::new(tr!("OK"), Action::NewsOk)], None));
+    for i in s.files.iter().filter(|i| i.state == InState::Asks) {
+        file(&mut p, s, i);
     }
     if s.links.is_empty() {
-        let t = tr!("Connect with someone who sits next to you. Then you can send each other doodles. Start with “Add someone” on both devices.");
+        let t = tr!("Connect with someone who sits next to you. Then you can send each other doodles and files. Start with “Add someone” on both devices.");
         p.para(t, FontKind::Body, Colour::Ink);
     }
     for l in &s.links {
         person(&mut p, s, l);
     }
     doodles(&mut p, md, s);
+    let status = match s.to_tell() {
+        0 => tr!("Status").to_string(),
+        n => tr!("Status ({n})", n = n),
+    };
     let footer = vec![
         Btn::primary(tr!("Draw a doodle"), Action::OpenDraw).when(s.takers().next().is_some()),
         Btn::new(tr!("Add someone"), Action::OpenAdd),
     ];
     let me = Btn::new(tr!("Name: {name}", name = s.name), Action::MyName);
-    p.finish(false, tr!("Circles"), Some(me), footer, md.body_page)
+    p.finish(false, tr!("Circles"), [me, Btn::new(status, Action::OpenStatus)], footer, md.body_page)
 }
