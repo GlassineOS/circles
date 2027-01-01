@@ -16,7 +16,7 @@ jobs:
     env:
       CPUS: "4"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # make check: rustfmt, clippy with warnings as errors, the tests
       - name: make check
         run: tools/run make check
