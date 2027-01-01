@@ -228,6 +228,7 @@ def test_link(net, say):
     a.fresh()
     a.do("link-cap", link=a.link()["id"], cap=DOODLE, on=True)
     a.until("it comes as soon as it is on", lambda s: len(s["doodles"]) == 6, 5)
+    b.until("nothing waits", lambda s: s["links"][0]["waiting"] == 0)
     a.do("link-cap", link=a.link()["id"], cap=DOODLE, on=False)
     b.draw()
     b.until("one waits", lambda s: s["links"][0]["waiting"] == 1)
