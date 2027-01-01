@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/service", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/GlassineOS/circles"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

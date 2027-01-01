@@ -1,0 +1,18 @@
+# The entry's name is the app's id (decision 0019): the system's launch helper starts the app in a
+# group of that name.
+[Desktop Entry]
+Type=Application
+Name=Circles
+Name[de]=Circles
+GenericName=People nearby
+GenericName[de]=Leute in der Nähe
+Comment=Connect with people near you and send each other doodles
+Comment[de]=Mit Leuten in der Nähe verbinden und euch Zeichnungen schicken
+Exec=glassine-circles-app
+Icon=org.glassine.Circles
+Terminal=false
+Categories=Network;
+Keywords=friends;doodle;draw;share;
+Keywords[de]=Freunde;Zeichnung;zeichnen;teilen;
+StartupWMClass=org.glassine.Circles
+SingleMainWindow=true

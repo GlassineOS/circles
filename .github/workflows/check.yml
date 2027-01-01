@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CPUS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      # make check: rustfmt, clippy with warnings as errors, the tests
+      - name: make check
+        run: tools/run make check
+      # two accounts and a stranger, each in a container, on networks of their own
+      - name: make nettest
+        run: make nettest

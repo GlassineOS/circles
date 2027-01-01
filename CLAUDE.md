@@ -1,6 +1,7 @@
 # CLAUDE.md: GlassineOS/circles
 
-Linking people and devices on a local network (see `README.md`). Nothing built yet; the design is in `docs/`.
+Linking people and devices on a local network (see `README.md`). The design is in `docs/`, the code in
+`crates/`: `core` has no network, `service` no drawing, `app` no keys.
 
 - The protocol is generic: it names no capability and gives none a meaning. Doodles, files
   and later "stolen" are capabilities on top of it.

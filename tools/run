@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tools/run CMD...: a command in the build image (tools/build.Dockerfile), with this checkout as /w and
+# the cargo cache in CIRCLES_CACHE (default ~/.cache/glassine/circles/build). Capped, so that a build
+# can't take the host down.
+set -eu
+dir=$(cd "$(dirname "$0")/.." && pwd)
+c=${CIRCLES_CACHE:-$HOME/.cache/glassine/circles/build}
+image=${CIRCLES_IMAGE:-circles-dev}
+mkdir -p "$c"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+	docker build -t "$image" -f "$dir/tools/build.Dockerfile" "$dir/tools"
+fi
+exec docker run --rm --init --memory 6g --cpus "${CPUS:-8}" --user "$(id -u):$(id -g)" ${CIRCLES_DOCKER:-} \
+	-v "$dir:/w" -v "$c:/c" -w /w -e HOME=/tmp -e CARGO_HOME=/c/cargo -e CARGO_TARGET_DIR=/c/target \
+	-e CARGO_BUILD_JOBS=8 "$image" "$@"

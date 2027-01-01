@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Writes crates/app/src/pictures_data.rs: the outlines of the 64 pictures of the Matrix SAS
+table, taken from the monochrome Noto Emoji font (google/fonts, ofl/notoemoji, OFL 1.1).
+  tools/gen-pictures NotoEmoji[wght].ttf
+Needs fontTools (python3 -m venv V && V/bin/pip install fonttools, then V/bin/python tools/gen-pictures ...)."""
+import os
+import sys
+
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.basePen import decomposeQuadraticSegment
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
+
+# the order of the table (the numbers of the protocol)
+CHARS = ("🐶🐱🦁🐎🦄🐷🐘🐰🐼🐓🐧🐢🐟🐙🦋🌷🌳🌵🍄🌏🌙☁🔥🍌🍎🍓🌽🍕🎂❤😀🤖🎩👓🔧🎅👍☂⌛⏰🎁💡📕✏📎✂"
+         "🔒🔑🔨☎🏁🚂🚲✈🚀🏆⚽🎸🎺🔔⚓🎧📁📌")
+WEIGHT = 500  # a little heavier than regular, for e-ink
+BOX = 1000  # each outline fills a square of this side, centred
+
+
+def outline(glyphs, name):
+    pen = DecomposingRecordingPen(glyphs)
+    glyphs[name].draw(pen)
+    b = BoundsPen(glyphs)
+    glyphs[name].draw(b)
+    x0, y0, x1, y1 = b.bounds
+    k = BOX / max(x1 - x0, y1 - y0)
+    dx, dy = (BOX - (x1 - x0) * k) / 2, (BOX - (y1 - y0) * k) / 2
+
+    def pt(p):
+        return [round((p[0] - x0) * k + dx), round((y1 - p[1]) * k + dy)]
+
+    out, start = [], None
+    for op, args in pen.value:
+        if op == "moveTo":
+            out += [0] + pt(args[0])
+            start = args[0]
+        elif op == "lineTo":
+            out += [1] + pt(args[0])
+        elif op == "qCurveTo":
+            pts = list(args)
+            if pts[-1] is None:  # a contour of off-curve points only
+                first = tuple((a + b) / 2 for a, b in zip(pts[0], pts[-2]))
+                pts[-1] = first
+                out += [0] + pt(first)
+            for c, e in decomposeQuadraticSegment(pts):
+                out += [2] + pt(c) + pt(e)
+        elif op in ("closePath", "endPath"):
+            out += [3]
+        else:
+            sys.exit("%s: unexpected %s" % (name, op))
+    return out
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    font = TTFont(sys.argv[1])
+    if "fvar" in font:
+        font = instancer.instantiateVariableFont(font, {"wght": WEIGHT})
+    cmap, glyphs = font.getBestCmap(), font.getGlyphSet()
+    assert len(CHARS) == 64
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    with open(root + "/crates/app/src/pictures_data.rs", "w", encoding="utf-8") as f:
+        f.write("""// SPDX-License-Identifier: OFL-1.1
+// Made by tools/gen-pictures; do not edit. Outlines of 64 glyphs of Noto Emoji (monochrome),
+// Copyright 2013 Google LLC, from https://github.com/google/fonts/tree/main/ofl/notoemoji,
+// under the SIL Open Font License 1.1 (LICENSES/OFL-1.1-NotoEmoji.txt).
+//! Each outline is a list of commands in a square of side 1000, y downwards: 0 x y moves,
+//! 1 x y draws a line, 2 cx cy x y a quadratic curve, 3 closes the contour.
+
+""")
+        f.write("pub const BOX: f64 = %d.0;\n\n#[rustfmt::skip]\npub static OUTLINES: [&[i16]; 64] = [\n" % BOX)
+        for i, c in enumerate(CHARS):
+            data = outline(glyphs, cmap[ord(c)])
+            f.write("    // %d U+%04X\n    &[%s],\n" % (i, ord(c), ",".join(map(str, data))))
+        f.write("];\n")
+
+
+main()
