@@ -326,6 +326,42 @@ def test_removed(net, say):
     say("a removed account recognises nobody, and hiding works")
 
 
+def test_lazy(net, say):
+    """Wi-Fi that saves power: the first answer can take a second, or its packet is sent twice."""
+    a, b = Person(net, "Clara"), Person(net, "Lena")
+    for x in (a, b):
+        run("docker", "run", "--rm", "--network", f"container:{x.box}", "--user", "0", "--cap-add", "NET_ADMIN", IMAGE,
+            "tc", "qdisc", "add", "dev", "eth0", "root", "netem", "delay", "400ms")
+    say(f"linked in {link(a, b):.1f} s")
+    for x, y in ((a, b), (b, a)):
+        t = time.time()
+        y.has([x.draw()])
+        say(f"a doodle after {time.time() - t:.1f} s")
+
+
+def test_sleep(net, say):
+    """Both fall asleep with the page open, and later with a doodle waiting: everything in them stands still."""
+    a, b = Person(net, "Clara"), Person(net, "Lena")
+    for x in (a, b):
+        x.do("add-open")
+    time.sleep(1)
+
+    def sleep(secs):
+        for x in (a, b):
+            run("docker", "pause", x.box)
+        time.sleep(secs)
+        for x in (a, b):
+            run("docker", "unpause", x.box)
+
+    for _ in range(3):
+        sleep(1)
+        time.sleep(.3)
+    link(a, b)
+    sleep(2)
+    b.has([a.draw()]), a.has([b.draw()])
+    say("linking and doodles work after it")
+
+
 def test_stranger(net, say):
     net.box("s", "sh", "-c", 'exec python3 -c "$CODE" $(hostname -i)', CODE=STRANGER)
     a, b = Person(net, "Clara", 4), Person(net, "Lena", 4)

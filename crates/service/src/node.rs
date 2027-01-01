@@ -18,8 +18,9 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const CONNECT: Duration = Duration::from_millis(700);
-const STEP: Duration = Duration::from_secs(3);
+/// Long enough for a second and a third packet: Wi-Fi that saves power loses the first.
+const CONNECT: Duration = Duration::from_millis(3500);
+const STEP: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(10);
 const PAUSES: [u64; 3] = [5, 30, 300];
 const AT_ONCE: u32 = 8;

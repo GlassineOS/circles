@@ -29,6 +29,8 @@ const ALLOWED: &[&str] = &[
     "sigaltstack",
     "sched_yield",
     "nanosleep",
+    // how the kernel goes on with a wait after the device slept
+    "restart_syscall",
     "clock_nanosleep",
     "clock_nanosleep_time64",
     "clock_gettime",

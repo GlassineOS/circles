@@ -7,4 +7,4 @@ RUN chmod 644 /etc/apk/keys/*.pub \
  && echo https://pkgs.glassine.org/alpine/v3.24/glassine >> /etc/apk/repositories \
  && apk add --no-cache build-base cargo git python3 cairo-dev pango-dev librsvg-dev glib-dev fontconfig-dev \
         wayland-dev libxkbcommon-dev libseccomp-dev glassine-ui-dev \
-        rustfmt rust-clippy font-dejavu adwaita-icon-theme
+        rustfmt rust-clippy font-dejavu adwaita-icon-theme iproute2-tc
