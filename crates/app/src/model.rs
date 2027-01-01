@@ -501,6 +501,19 @@ impl Model {
         self.canvas.end()
     }
 
+    /// The system took the touch: what it drew wasn't meant.
+    pub fn ink_cancel(&mut self) {
+        if matches!(self.inking, Some(Device::Touch(_))) {
+            self.inking = None;
+            self.canvas.cancel();
+        }
+    }
+
+    /// A finger is drawing.
+    pub fn finger_inks(&self) -> bool {
+        matches!(self.inking, Some(Device::Touch(_)))
+    }
+
     pub fn inking(&self, d: Device) -> bool {
         self.inking == Some(d)
     }
@@ -711,6 +724,17 @@ mod tests {
         assert!(!m.add.hint && m.due() == Some(t + HINT_AFTER));
         m.tick(t + HINT_AFTER);
         assert!(m.add.hint && m.due().is_none());
+    }
+
+    #[test]
+    fn a_touch_the_system_took_is_undone_and_the_next_one_draws() {
+        let mut m = Model::default();
+        m.act(Action::OpenDraw);
+        m.ink_down(Device::Touch(1), (10.0, 10.0));
+        m.ink_cancel();
+        assert!(m.canvas.is_blank() && !m.finger_inks());
+        m.ink_down(Device::Touch(2), (20.0, 20.0));
+        assert!(!m.canvas.is_blank() && m.finger_inks());
     }
 
     #[test]

@@ -242,6 +242,10 @@ the link can be made, and Circles shows her for 7 days that it is new, with a wa
 
 - **FR-025**: In Circles a person can draw a doodle with a pen or, on a device without one, a
   finger, and send it to a linked account that takes doodles.
+- **FR-067**: On an e-ink screen that can show the pen's ink itself, the line appears under the pen
+  before the app has drawn it, as wide as the chosen line, and only on the canvas. A finger's line
+  is black and white while it is drawn and gets its soft edges once no finger has drawn for a
+  moment, without a flash. What is sent is the same with either.
 - **FR-026**: A doodle is a picture of at most 1 MiB. It is shown whole on any screen size, in
   grey where the screen has no colour. It has one simple format, and anything else is refused.
 - **FR-061**: What strangers send is read only by a part of Circles that can reach neither the

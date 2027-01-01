@@ -217,6 +217,15 @@ fn tail(g: &mut Grey, s: &Stroke) -> Area {
     }
 }
 
+/// The radius of a line of this width, in pixels of the doodle.
+pub fn radius(width: usize, eraser: bool) -> f32 {
+    if eraser {
+        ERASER
+    } else {
+        WIDTHS[width.min(2)]
+    }
+}
+
 /// The drawing page's doodle.
 #[derive(Debug)]
 pub struct Canvas {
@@ -236,8 +245,7 @@ impl Default for Canvas {
 impl Canvas {
     pub fn begin(&mut self, at: Point, width: usize, eraser: bool) -> Area {
         self.end();
-        let radius = if eraser { ERASER } else { WIDTHS[width.min(2)] };
-        let s = Stroke { radius, eraser, pts: vec![at] };
+        let s = Stroke { radius: radius(width, eraser), eraser, pts: vec![at] };
         let a = piece(&mut self.image, &s, 0);
         self.active = Some(s);
         a

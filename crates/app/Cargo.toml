@@ -12,6 +12,8 @@ glassine-ui = { git = "https://github.com/GlassineOS/ui", rev = "b717f2f5ee0094d
 cairo-rs = { version = "0.22", features = ["png"] }
 smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
+wayland-backend = "0.3"
+wayland-scanner = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
 serde_json = "1"
 libc = "0.2"
