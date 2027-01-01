@@ -4,7 +4,8 @@
 //! GlassineOS/assistant). Only the rectangles that changed are drawn, copied and damaged; ink
 //! goes straight into the canvas, without the page being laid out again.
 
-use crate::doodle::{Area, SIDE};
+use crate::doodle::{radius, Area, SIDE};
+use crate::ink::{self, Brush, Content, GlassineInkManagerV1, GlassineInkSurfaceV1, Panel, Rough};
 use crate::link::{Msg, Out};
 use crate::model::{Device, Model, Page};
 use crate::paint::{device_square, metrics, paint, voice_name, UiMeasure};
@@ -18,7 +19,7 @@ use smithay_client_toolkit::reexports::calloop::{
 };
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry, delegate_seat,
     delegate_shm, delegate_touch, delegate_xdg_shell, delegate_xdg_window,
     output::{OutputHandler, OutputState},
@@ -151,6 +152,11 @@ pub struct App {
     frame_pending: bool,
     /// rectangles of the canvas that the screen hasn't been told of yet
     unshown: Vec<IRect>,
+    /// for the live run, which has no touchscreen: the mouse counts as a finger
+    as_finger: bool,
+    panel: Panel,
+    compositor: CompositorState,
+    rough: Rough,
     /// pixels of the doodle that were inked and aren't on the screen yet
     inked: Area,
     /// the time the waiting timer is for
@@ -180,6 +186,11 @@ impl App {
             if self.dirty {
                 self.draw();
             } else if let Some(r) = self.blit_ink() {
+                // (a finger's last piece belongs to its stroke, though it has left)
+                self.panel.content(if self.rough.waits() { Content::Motion } else { Content::Ui });
+                self.present(&[r]);
+            } else if let Some(r) = self.rough.settle(Instant::now()).and_then(|a| self.blit(a, false)) {
+                self.panel.content(Content::Ui);
                 self.present(&[r]);
             }
         }
@@ -189,14 +200,18 @@ impl App {
         for o in self.model.out.drain(..) {
             let _ = self.link.send(o);
         }
-        let due = self.model.due();
+        let due = [self.model.due(), self.rough.due()].into_iter().flatten().min();
         if due != self.timer {
             self.timer = due;
             if let Some(at) = due {
                 let t = Timer::from_deadline(at);
                 let _ = self.loop_handle.insert_source(t, |_, _, app: &mut App| {
-                    app.model.tick(Instant::now());
-                    app.redraw();
+                    // (for the strokes alone, the page needs no new drawing)
+                    let now = Instant::now();
+                    if app.model.due().is_some_and(|t| t <= now) {
+                        app.model.tick(now);
+                        app.redraw();
+                    }
                     TimeoutAction::Drop
                 });
             }
@@ -299,13 +314,22 @@ impl App {
         (self.model.page == Page::Draw).then_some((((x - c.x) * k) as f32, ((y - c.y) * k) as f32))
     }
 
+    /// `a` was inked by `d`.
+    fn ink(&mut self, d: Device, a: Area) {
+        self.inked = self.inked.union(a);
+        if matches!(d, Device::Touch(_)) && a.w > 0 && self.panel.listens() {
+            self.rough.inked(a);
+        }
+    }
+
     fn down(&mut self, d: Device, x: f64, y: f64) {
         if self.scene.canvas.is_some_and(|c| c.contains(x, y)) {
             if let Some(p) = self.on_canvas(x, y) {
                 let version = self.model.canvas.version;
                 let a = self.model.ink_down(d, p);
-                self.inked = self.inked.union(a);
+                self.ink(d, a);
                 if version != self.model.canvas.version {
+                    self.rough.forget();
                     self.redraw(); // a palm was taken back
                 }
             }
@@ -320,14 +344,15 @@ impl App {
         }
         if let Some(p) = self.on_canvas(x, y) {
             let a = self.model.ink_move(d, p);
-            self.inked = self.inked.union(a);
+            self.ink(d, a);
         }
     }
 
     fn up(&mut self, d: Device, x: f64, y: f64) {
         if self.model.inking(d) {
             let a = self.model.ink_up(d);
-            self.inked = self.inked.union(a);
+            self.ink(d, a);
+            self.rough.lifted(Instant::now());
             return;
         }
         if self.press.as_ref().is_some_and(|p| p.id == d) {
@@ -387,14 +412,29 @@ impl App {
         canvas.flush();
         note_hits(&scene);
         self.scene = scene;
+        self.tell_brush();
         self.dirty = false;
         dev.extend(self.blit_ink());
         self.present(&dev);
     }
 
+    /// Where the pen draws, and how: for the panel, which shows the stroke first.
+    fn tell_brush(&mut self) {
+        let m = &self.model;
+        let b = self.scene.canvas.filter(|_| m.page == Page::Draw);
+        let b = b.map(|c| Brush::new(c, radius(m.width, m.eraser), m.eraser));
+        let compositor = &self.compositor;
+        self.panel.brush(b, || Region::new(compositor).ok());
+    }
+
     /// Only what was inked: from the doodle's pixels into the window's. Returns the rectangle.
     fn blit_ink(&mut self) -> Option<IRect> {
         let a = std::mem::take(&mut self.inked);
+        self.blit(a, self.rough.waits())
+    }
+
+    /// The part `a` of the doodle, `hard`: what changes there becomes black or white.
+    fn blit(&mut self, a: Area, hard: bool) -> Option<IRect> {
         let s = self.scale();
         let (c, canvas) = (self.scene.canvas?, self.canvas.as_mut()?);
         if a.w == 0 {
@@ -413,7 +453,18 @@ impl App {
             let mut data = canvas.data().ok()?;
             let at = Area { x: x0 as usize, y: y0 as usize, w: (x1 - x0) as usize, h: (y1 - y0) as usize };
             let from = (y + y0) as usize * stride + (x + x0) as usize * 4;
-            self.model.canvas.image.resample(side as usize, at, &mut data[from..], stride);
+            let image = &self.model.canvas.image;
+            if hard {
+                let row = at.w * 4;
+                let mut new = vec![0; row * at.h];
+                image.resample(side as usize, at, &mut new, row);
+                for (new, old) in new.chunks_mut(row).zip(data[from..].chunks_mut(stride)) {
+                    ink::harden(&old[..row], new);
+                    old[..row].copy_from_slice(new);
+                }
+            } else {
+                image.resample(side as usize, at, &mut data[from..], stride);
+            }
         }
         Some(IRect { x: x + x0, y: y + y0, w: x1 - x0, h: y1 - y0 })
     }
@@ -673,7 +724,8 @@ impl TouchHandler for App {
     fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch) {
         // the compositor took the touch: what it drew wasn't meant
         self.press = None;
-        self.model.canvas.cancel();
+        self.model.ink_cancel();
+        self.rough.forget();
         self.redraw();
     }
 }
@@ -691,10 +743,11 @@ impl PointerHandler for App {
                 continue;
             }
             let (x, y) = e.position;
+            let d = if self.as_finger { Device::Touch(0) } else { Device::Pointer };
             match e.kind {
-                PointerEventKind::Press { button: 0x110, .. } => self.down(Device::Pointer, x, y),
-                PointerEventKind::Motion { .. } => self.moved(Device::Pointer, x, y),
-                PointerEventKind::Release { button: 0x110, .. } => self.up(Device::Pointer, x, y),
+                PointerEventKind::Press { button: 0x110, .. } => self.down(d, x, y),
+                PointerEventKind::Motion { .. } => self.moved(d, x, y),
+                PointerEventKind::Release { button: 0x110, .. } => self.up(d, x, y),
                 _ => {}
             }
         }
@@ -785,6 +838,8 @@ impl Dispatch<ZwpTextInputV3, ()> for App {
 }
 
 delegate_noop!(App: WpFractionalScaleManagerV1);
+delegate_noop!(App: GlassineInkManagerV1);
+delegate_noop!(App: GlassineInkSurfaceV1);
 delegate_noop!(App: WpViewporter);
 delegate_noop!(App: WpViewport);
 delegate_noop!(App: ZwpTextInputManagerV3);
@@ -840,6 +895,8 @@ pub fn run(link: Sender<Out>, rx: channel::Channel<Msg>) -> Result<(), String> {
             m.get_fractional_scale(&surface, &qh, ());
         }
     }
+    let panel = globals.bind::<GlassineInkManagerV1, App, ()>(&qh, 1..=ink::VERSION, ()).ok();
+    let panel = Panel::new(panel.map(|m| m.get_ink_surface(&surface, &qh, ())));
     let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
     window.set_title(tr!("Circles"));
     window.set_app_id("org.glassine.Circles");
@@ -886,6 +943,10 @@ pub fn run(link: Sender<Out>, rx: channel::Channel<Msg>) -> Result<(), String> {
         dirty: false,
         frame_pending: false,
         unshown: Vec::new(),
+        as_finger: std::env::var_os("GLASSINE_CIRCLES_FINGER").is_some(),
+        panel,
+        compositor,
+        rough: Rough::default(),
         inked: Area::default(),
         timer: None,
         model: Model::default(),

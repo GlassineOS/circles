@@ -922,9 +922,11 @@ dependencies = [
  "libc",
  "serde_json",
  "smithay-client-toolkit",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "wayland-scanner",
 ]
 
 [[package]]

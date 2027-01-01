@@ -4,7 +4,8 @@
 //!
 //! `state` is what the service tells, `link` the socket, `model` what the person sees and does,
 //! `screens` lays a page out as a scene (`ui`), `paint` draws it with the GlassineOS UI library,
-//! `doodle` is the drawing itself, `pick` the files to choose from, `pictures` the 64 pictures two people compare, `text` the
+//! `doodle` is the drawing itself, `ink` what an e-ink panel is told about
+//! drawing, `pick` the files to choose from, `pictures` the 64 pictures two people compare, `text` the
 //! words in the device's language, and `wl` is the Wayland window.
 
 #[macro_use]
@@ -12,6 +13,7 @@ pub mod text;
 
 pub mod doodle;
 pub mod edit;
+pub mod ink;
 pub mod link;
 pub mod model;
 pub mod paint;
