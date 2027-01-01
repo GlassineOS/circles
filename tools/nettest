@@ -65,14 +65,14 @@ def run(*a):
 
 class Person:
     """One account, with a hand on its app."""
-    def __init__(self, net, name, turn=900, wait=300):
-        self.net, self.name, self.n = net, name, 0
+    def __init__(self, net, name, turn=900, wait=300, cmd=("/p",)):
+        self.net, self.name, self.n, self.cmd = net, name, 0, cmd
         self.env = {"GLASSINE_CIRCLES_TEST": f"{turn},{wait}"}
         self.start()
         self.do("name", name=name)
 
     def start(self):
-        self.box = self.net.box(self.name.lower(), "/p", **self.env)
+        self.box = self.net.box(self.name.lower(), *self.cmd, **self.env)
         self.connect()
 
     def connect(self):
@@ -360,6 +360,17 @@ def test_sleep(net, say):
     sleep(2)
     b.has([a.draw()]), a.has([b.draw()])
     say("linking and doodles work after it")
+
+
+def test_updated(net, say):
+    """An update took the program's file away while it ran."""
+    go = ("sh", "-c", "cp /p /d/service; /d/service & sleep 1; rm /d/service; wait")
+    a, b = (Person(net, n, cmd=go) for n in ("Clara", "Lena"))
+    time.sleep(1.5)
+    assert not os.path.exists(f"{net.dir}/clara/service")
+    link(a, b)
+    b.has([a.draw()])
+    say("linking and a doodle work without the program's file")
 
 
 def test_stranger(net, say):

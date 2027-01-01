@@ -304,8 +304,8 @@ pub fn link() -> Res<()> {
 /// Starts this program again as one of the two, with nothing of ours but the two pipes.
 pub fn start(role: &str) -> Res<std::process::Child> {
     use std::process::{Command, Stdio};
-    let exe = std::env::current_exe().map_err(err)?;
-    let mut c = Command::new(exe);
+    // not its path: after an update that is another version, or gone
+    let mut c = Command::new("/proc/self/exe");
     c.args(["outside", role]).env_clear().current_dir("/").stdin(Stdio::piped()).stdout(Stdio::piped());
     c.spawn().map_err(err)
 }

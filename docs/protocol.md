@@ -283,6 +283,8 @@ transport message of at most 65535 bytes.
 - After a failed conversation: 5 seconds, then 30, then 5 minutes *(guess)*.
 - After a good one that left something the other side doesn't take now: 5 minutes, or something new.
   Without that rule the two would call each other without a pause.
+- When another conversation with them was going on: 1 second *(guess)*. It may have begun before what
+  waits now.
 - When a person switches something on or off for a link, the other side is called once, so that what
   waited for it comes at once.
 - An announcer answers at most 10 questions a second for each address, and has at most 16
