@@ -15,11 +15,13 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::exit;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const FIND: &str = "_circles._tcp.local.";
 const ADD: &str = "_circles-add._tcp.local.";
 const GOODBYE: Duration = Duration::from_millis(300);
+const REACH: Duration = Duration::from_secs(6);
+const STEP: Duration = Duration::from_secs(5);
 
 /// The next line of the service. Its end is the end of this process.
 fn line() -> Vec<String> {
@@ -107,8 +109,8 @@ struct Conn {
 type Conns = Arc<Mutex<HashMap<u32, Conn>>>;
 
 fn shake(first: bool, s: &mut TcpStream) -> Res<Pipe> {
-    s.set_read_timeout(Some(Duration::from_secs(3))).map_err(err)?;
-    s.set_write_timeout(Some(Duration::from_secs(3))).map_err(err)?;
+    s.set_read_timeout(Some(STEP)).map_err(err)?;
+    s.set_write_timeout(Some(STEP)).map_err(err)?;
     s.set_nodelay(true).map_err(err)?;
     let (mut p, hello) = Pipe::new(first)?;
     if let Some(h) = hello {
@@ -118,6 +120,28 @@ fn shake(first: bool, s: &mut TcpStream) -> Res<Pipe> {
         put(s, &h)?;
     }
     Ok(p)
+}
+
+/// The connection to one of these addresses. An announcement is a hint: anyone can send an altered
+/// copy. So all are called at once, and of those that answer soon after the first any one is taken.
+/// Wi-Fi that saves power loses the first packet, and the system sends it again after 1 and 3 seconds.
+fn reach(at: Vec<SocketAddr>) -> Option<(SocketAddr, TcpStream)> {
+    let (to, from) = std::sync::mpsc::channel();
+    for a in at {
+        let to = to.clone();
+        std::thread::spawn(move || {
+            if let Ok(s) = TcpStream::connect_timeout(&a, REACH) {
+                let _ = to.send((a, s));
+            }
+        });
+    }
+    drop(to);
+    let mut up = vec![from.recv().ok()?];
+    let end = Instant::now() + Duration::from_millis(300);
+    while let Ok(x) = from.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        up.push(x);
+    }
+    Some(up.swap_remove(u32::from_be_bytes(random()) as usize % up.len()))
 }
 
 /// From the handshake to the end of the connection. Out: `open ID HASH`, `in ID MESSAGE`,
@@ -148,7 +172,10 @@ fn serve(id: u32, mut s: TcpStream, conns: Conns) {
         }
         Ok(())
     })();
-    let _ = (r, s.shutdown(Shutdown::Both));
+    if let (0, Err(e)) = (id, &r) {
+        eprintln!("linking: the connection ended: {e}");
+    }
+    let _ = s.shutdown(Shutdown::Both);
     conns.lock().unwrap().remove(&id);
     say(format_args!("closed {id}"));
 }
@@ -237,7 +264,7 @@ pub fn link() -> Res<()> {
             Some("pick") if !picked => {
                 picked = true;
                 let id = id(1)?;
-                let mut at: Vec<_> = found
+                let at: Vec<_> = found
                     .lock()
                     .unwrap()
                     .values()
@@ -245,16 +272,15 @@ pub fn link() -> Res<()> {
                     .map(|f| f.1.iter().copied().collect())
                     .unwrap_or_default();
                 let conns = conns.clone();
-                std::thread::spawn(move || {
-                    // An announcement is a hint: anyone can send an altered copy. So any order.
-                    while !at.is_empty() {
-                        let a = at.swap_remove(u32::from_be_bytes(random()) as usize % at.len());
-                        if let Ok(s) = TcpStream::connect_timeout(&a, Duration::from_millis(500)) {
-                            conns.lock().unwrap().insert(0, Conn { ip: a.ip(), open: None });
-                            return serve(0, s, conns);
-                        }
+                std::thread::spawn(move || match reach(at) {
+                    Some((a, s)) => {
+                        conns.lock().unwrap().insert(0, Conn { ip: a.ip(), open: None });
+                        serve(0, s, conns);
                     }
-                    say(format_args!("closed 0"));
+                    None => {
+                        eprintln!("linking: no address answered");
+                        say(format_args!("closed 0"));
+                    }
                 });
             }
             Some("out") => {

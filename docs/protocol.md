@@ -103,8 +103,10 @@ registers a DNS-SD service over mDNS:
 - Every announcement is an entry of its own in the other side's list, also when two show one name.
 
 **An announcement is a hint.** Anyone can send altered copies. After a pick, the addresses and
-ports seen for it are tried in random order, each once for 500 ms, at most 32 *(guess)*, and only
-if near.
+ports seen for it are called all at once, at most 32 and only if near, for up to 6 seconds
+*(guess)*. Of those that answer within 300 ms of the first, any one is taken. Wi-Fi that saves power
+can lose the first packet, and the next ones follow after 1 and 3 seconds: a shorter limit failed
+between two real devices.
 
 ### 4.2 Channel
 
@@ -276,7 +278,8 @@ transport message of at most 65535 bytes.
 ### 5.3 How often
 
 - Without a full answer, an announcer is asked twice more. At most 32 are asked in 5 minutes, in
-  random order, 8 at a time *(guess)*. Connecting has 700 ms, each further step 3 seconds.
+  random order, 8 at a time *(guess)*. Connecting has 3.5 seconds, each further
+  step 5.
 - After a failed conversation: 5 seconds, then 30, then 5 minutes *(guess)*.
 - After a good one that left something the other side doesn't take now: 5 minutes, or something new.
   Without that rule the two would call each other without a pause.
