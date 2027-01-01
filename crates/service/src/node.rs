@@ -23,6 +23,7 @@ const CONNECT: Duration = Duration::from_millis(3500);
 const STEP: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(10);
 const PAUSES: [u64; 3] = [5, 30, 300];
+const COLLIDED: u64 = 1;
 const AT_ONCE: u32 = 8;
 const IN_5_MINUTES: usize = 32;
 
@@ -403,7 +404,8 @@ impl Node {
         }
     }
 
-    fn asked(&self, at: SocketAddr, who: Option<i64>, r: Result<(), (bool, String)>) {
+    /// `Ok(false)`: there was something for them, but another conversation with them was going on.
+    fn asked(&self, at: SocketAddr, who: Option<i64>, r: Result<bool, (bool, String)>) {
         // What is still there after a good conversation, the other side doesn't take now.
         let ids: Vec<i64> = self.live().there.keys().copied().collect();
         let left: HashSet<i64> = ids.into_iter().filter(|i| self.work(*i)).collect();
@@ -421,7 +423,11 @@ impl Node {
             let Some(t) = l.there.get_mut(&i) else { continue };
             t.busy = false;
             if r.is_ok() {
-                let wait = if left.contains(&i) && !t.again { PAUSES[2] } else { 0 };
+                let wait = match r {
+                    Ok(false) => COLLIDED,
+                    _ if left.contains(&i) && !t.again => PAUSES[2],
+                    _ => 0,
+                };
                 (t.tries, t.next) = (0, later(wait));
             } else if t.tries < PAUSES.len() {
                 t.next = later(PAUSES[t.tries]);
@@ -446,10 +452,10 @@ impl Node {
     }
 
     /// The error says whether the other side answered.
-    fn ask(&self, at: SocketAddr) -> Result<(), (bool, String)> {
+    fn ask(&self, at: SocketAddr) -> Result<bool, (bool, String)> {
         let no = |e: String| (false, e);
         if !near(at.ip()) {
-            return Ok(());
+            return Ok(true);
         }
         let mut s = TcpStream::connect_timeout(&at, CONNECT).map_err(|e| no(err(e)))?;
         let limit = |s: &TcpStream| s.set_read_timeout(Some(STEP)).and_then(|_| s.set_write_timeout(Some(STEP)));
@@ -480,12 +486,13 @@ impl Node {
             // Nothing for them: an opening of nobody's, and the same wait as for a real one.
             s.write_all(&Opening::nobodys(&c, &n).map_err(yes)?).map_err(|e| yes(err(e)))?;
             let _ = s.read(&mut [0; REPLY]);
-            return Ok(());
+            return Ok(!work);
         };
         let (o, m) = Opening::new(&self.keys, &k.key, &k.by_them, &c, &n, &ip).map_err(yes)?;
         s.write_all(&m).map_err(|e| yes(err(e)))?;
         let chan = o.done(&fixed(&mut s).map_err(yes)?).map_err(yes)?;
-        self.converse(k, s, chan, None).map_err(yes)
+        self.converse(k, s, chan, None).map_err(yes)?;
+        Ok(true)
     }
 
     // ---- talking ----
