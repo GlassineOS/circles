@@ -2,7 +2,8 @@
 
 **Feature Branch**: `002-helper`
 **Created**: 2027-01-01
-**Status**: Draft, for the maintainer to read. No plan or code before that.
+**Status**: Draft. The maintainer decided the three open questions on 2027-01-01, see "Decided".
+No plan or code yet.
 **Input**: "Does our protocol allow queueing and relaying messages across the network so that 2
 devices can communicate without ever talking directly? Delivered eventually, like in zigbee?"
 
@@ -17,7 +18,8 @@ takes a message from the sender, keeps it, and hands it on when the recipient is
 read it.
 
 This is the first part of the household step. The two people still link directly, by pictures: a
-helper never introduces anyone.
+helper never introduces anyone. Each of them also links with the helper, so that it knows whose
+messages to keep. A helper needs no screen for that: its command line prints the pictures' names.
 
 What is taken from Zigbee is that a device with a power supply keeps messages for sleeping ones.
 What isn't taken is passing them on over many devices. On a home Wi-Fi the router usually covers
@@ -33,7 +35,8 @@ the distance already, and each stop would wake another battery device.
 
 ### Words
 
-- **Helper**: a linked account whose person has agreed to keep messages for others.
+- **Helper**: a linked account that keeps messages for others. It belongs to a person, or to a
+  device without a screen (a **device helper**), which its administrator looks after.
 - **Sealed message**: a message that only the account it is for can open. It shows its size and
   nothing about its content, capability or sender's name.
 - **Box**: what a helper keeps for one account.
@@ -98,12 +101,27 @@ deleted when Clara's device next meets it, and Lena's messages to Clara can no l
 her device. **When** the helper's person switches keeping off, **Then** everything kept there is
 deleted at once, and scenario 5 applies.
 
+### Scenario 10 – A home server without a screen (Priority: P1)
+
+**Given** a home server that Jonas administers over SSH, **When** he starts linking in its
+command line and Clara picks the server under "Add someone", **Then** the command line prints
+seven numbered words, such as "1 Dog, 2 Key", and Clara taps those pictures in this order on her
+tablet. Both confirm, and the server is linked. Clara switches on "Use as helper" for it. After a
+restart of the server it keeps messages again without anyone logging in.
+
+### Scenario 11 – Somebody in between, at the command line (Priority: P1)
+
+**Given** scenario 10, **When** an attacker on the network pretends to be the server to Clara and
+Clara to the server, **Then** the printed words aren't all in Clara's grid in the right order, and
+no link is made, as between two screens.
+
 ## Requirements
 
 ### Being a helper
 
 - **FR-101**: An account keeps messages for others only after its person has switched this on. It
-  is off at first, for every link.
+  is off at first, for every link. On a device helper the administrator switches it on once, and
+  it then holds for every link made there.
 - **FR-102**: The person sets how much space is given. The start is 1 GiB *(guess)*, and never the
   last 10 % of the storage. One sender gets at most a quarter of it.
 - **FR-103**: The person sees for whom something is kept and how much, and can delete it all.
@@ -113,6 +131,31 @@ deleted at once, and scenario 5 applies.
   is of little use as one.
 - **FR-106**: A helper hands a message on only to the account it is for. There is one stop: it
   never gives one to another helper.
+
+### A device without a screen
+
+- **FR-122**: A device helper runs as a system service from the device's start, without anyone
+  logged in. It has an account of its own that belongs to the device and not to a person, and its
+  own system user without further rights. Only that user can read its key.
+- **FR-123**: A device helper only keeps messages. It offers and takes nothing else, neither
+  doodles nor files for itself, and the people who link with it see that.
+- **FR-124**: It is linked from a command line, with the protocol and the proof of spec 001: no
+  code, no password and no shorter comparison. Either side can show: the command line prints the
+  seven as numbered words, or lists the sixteen of the grid as numbered words and takes seven
+  numbers. "One is missing" is always one of the answers.
+- **FR-125**: The words are the names that the app writes under its pictures. They are always
+  printed, and no two are the same in one language. Where the terminal can show it, an emoji
+  stands beside the word, never instead of it. The language can be chosen in the command, because
+  the server's may differ from that of the person who taps.
+- **FR-126**: Only the device's administrator can link, unlink, switch keeping on or off, and set
+  the space. The device can be found for linking only while the command runs, within the time
+  limits of spec 001.
+- **FR-127**: Linking needs a person: the command refuses when its input or output isn't a
+  terminal, and no option confirms in advance.
+- **FR-128**: Names and other text from the network are printed without control characters, so
+  that nobody can steer the administrator's terminal with them.
+- **FR-129**: The command line also shows the links, for whom something is kept and how much
+  (FR-103), and whether the service runs.
 
 ### Using a helper
 
@@ -185,6 +228,9 @@ Device-neutral. Nothing is flashed or changed in boot, recovery or updates.
 - A helper that changes, repeats, holds back, swaps and invents messages.
 - A search of everything the helper stores for the content, the capability and the file name.
 - An older copy of each side's home put back.
+- Linking from the command line, both ways round, over SSH, on a plain text console and in both
+  languages, and with somebody in between. A name full of control characters.
+- All 64 names are different from each other, in every language that Circles is translated into.
 - On devices, with the maintainer's go: scenario 1 with two devices that are never awake together.
 
 ## Out of scope
@@ -194,14 +240,15 @@ Device-neutral. Nothing is flashed or changed in boot, recovery or updates.
 - More than one stop, helpers on the internet, and helpers chosen by Circles itself.
 - Announcements from an administrator, and stolen devices.
 
-## Open, for the maintainer
+## Decided
 
-1. **A home server without a screen** can't show pictures, and Circles runs only for someone who is
-   logged in. Proposal: the first version works on any device with a screen that stays on. Linking
-   without a screen gets a spec of its own, because it needs another proof than the pictures.
-2. **Both people switch the helper on themselves** (FR-107). Proposal: yes, also for "Me" links,
-   because of what the helper learns.
-3. **Files through the helper**, or only doodles at first? Proposal: both, within FR-102.
+By the maintainer, 2027-01-01:
+
+1. **Devices without a screen can be helpers from the start**, linked from a command line with the
+   pictures' names (FR-122 to FR-129).
+2. **Each person switches the helper on themselves** (FR-107), also for "Me" links, because of what
+   the helper learns (FR-119).
+3. **Doodles and files both go through it**, within the space that is given (FR-102).
 
 ## Success criteria
 
