@@ -169,7 +169,8 @@ the account key from the outside process.
 **Why not choose among rows:** each side counts for itself. Someone in the middle needs only one
 careless person, who picks the right one of three rows 1 time in 3. That one of two does is 5 in
 9. In the grid, on average fewer than 2 of the 7 pictures on the other screen are there under
-attack. Who taps blindly is right 1 time in 16^7.
+attack. All 7 are there by chance about once in 16,000 attempts; the tapped order is refused even
+then. Who taps blindly is right 1 time in 16^7.
 
 Without its person's choice a side never sends its `identity`.
 

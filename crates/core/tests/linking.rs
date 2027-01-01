@@ -113,10 +113,12 @@ fn another_channel_shows_other_pictures() {
     assert!(r.iter().all(|x| !matches!(x, Ok(Some(_)))));
 }
 
-/// Someone in the middle runs one attempt with each side, with keys of their own.
+/// Someone in the middle runs one attempt with each side, with keys of their own. Their pictures are
+/// refused every time. That one is missing in the grid is how a person sees it, and nearly always so:
+/// all seven are there by chance in about 1 of 16,000 attempts.
 #[test]
 fn someone_in_the_middle_shows_in_the_grid() {
-    let mut there = 0;
+    let (mut there, mut all) = (0, 0);
     for _ in 0..300 {
         let (ha, hb) = (random(), random());
         let (mut a, s) = Attempt::first(peer("Clara"), ha, "Lena").unwrap();
@@ -130,12 +132,13 @@ fn someone_in_the_middle_shows_in_the_grid() {
             first.read(m4).unwrap();
         }
         let n = a.pictures().unwrap().iter().filter(|x| b.grid().contains(x)).count();
-        assert!(n < 7);
         there += n;
+        all += usize::from(n == 7);
         assert!(b.choose(&a.pictures().unwrap()).is_err());
         assert!(b.peer().is_none() && !b.may_choose());
     }
     assert!((300..900).contains(&there), "{there} of 2100 pictures were in the grid");
+    assert!(all < 3, "all seven were in the grid {all} times of 300");
 }
 
 #[test]
