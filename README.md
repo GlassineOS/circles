@@ -21,6 +21,7 @@ nobody who knows cryptography has reviewed it.
 | [Spec 001](specs/001-linked-accounts/spec.md) | what the first step does and why: linking, doodles, files |
 | [The link protocol](docs/protocol.md) | every message, size and rule, and what is unsolved (section 12) |
 | [The service and the app](docs/service.md) | how the two speak, and the formats of a doodle and a file |
+| [Proposals](docs/proposals.md) | how a linked person proposes something, such as an event; no screens yet |
 | [The tech stack](docs/tech-stack.md) | promises and their conditions, parts, doubts, questions for reviewers |
 | [What the prototype showed](docs/prototype.md) | results, and what isn't shown |
 | [Sealed messages and helpers](docs/helper.md) | a settled design that isn't built: messages for sleeping devices |

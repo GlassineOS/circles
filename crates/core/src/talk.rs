@@ -4,6 +4,7 @@
 
 use crate::cbor::{message, open, Value, Value::*};
 use crate::files::{self, Part};
+use crate::proposals::Arrived;
 use crate::store::{name_in, now, Cap, Id, Ring, Store, QUESTIONS};
 use crate::{err, hash, Res};
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -21,11 +22,16 @@ const MOST_MESSAGES: u32 = 10_000;
 const TRIES: u32 = 3;
 const ABOUT: usize = 1024;
 
+type Roles = HashMap<(String, u64), (bool, bool)>;
+
 pub struct Talk {
     link: i64,
     first: bool,
-    /// what both have on: id and major
-    both: HashSet<(String, u64)>,
+    /// what each side named in its `hello`, by id and major: does it send, does it receive?
+    ours: Roles,
+    theirs: Roles,
+    /// the kinds of proposals that our `hello` said are on
+    kinds: String,
     met: bool,
     /// offered by us and not answered yet
     open_here: HashSet<Id>,
@@ -55,10 +61,12 @@ fn ack(id: &Id, hash: &[u8; 32]) -> Vec<u8> {
 impl Talk {
     /// `first`: this side connected. Its `hello` goes out at once.
     pub fn new(db: &Store, link: i64, first: bool) -> Res<(Talk, Vec<Vec<u8>>)> {
-        let t = Talk {
+        let mut t = Talk {
             link,
             first,
-            both: HashSet::new(),
+            ours: HashMap::new(),
+            theirs: HashMap::new(),
+            kinds: String::new(),
             met: false,
             open_here: HashSet::new(),
             offered: HashMap::new(),
@@ -83,12 +91,22 @@ impl Talk {
         self.said_idle && self.heard_idle
     }
 
-    fn hello(&self, db: &Store) -> Res<Vec<u8>> {
+    /// Do both have it, each in its role? A message that refers to another goes either way.
+    fn goes(&self, cap: &(String, u64), answer: bool, out: bool) -> bool {
+        let (Some(a), Some(b)) = (self.ours.get(cap), self.theirs.get(cap)) else { return false };
+        answer || if out { a.0 && b.1 } else { a.1 && b.0 }
+    }
+
+    fn hello(&mut self, db: &Store) -> Res<Vec<u8>> {
         let l = db.link(self.link)?.ok_or("no such link")?;
         let mut caps = vec![];
         for c in &db.caps {
-            if db.is_on(self.link, &c.id)? {
-                let roles = Array(vec![Text("send".into()), Text("receive".into())]);
+            let on = db.is_on(self.link, &c.id)?;
+            let send = if c.kind.is_some() { db.speaks(self.link, &c.id)? } else { on };
+            if send || on {
+                self.ours.insert((c.id.clone(), c.major), (send, on));
+                let roles = [(send, "send"), (on, "receive")];
+                let roles = Array(roles.iter().filter(|r| r.0).map(|r| Text(r.1.into())).collect());
                 caps.push(Map(vec![
                     ("id".into(), Text(c.id.clone())),
                     ("major".into(), Uint(c.major)),
@@ -96,6 +114,7 @@ impl Talk {
                 ]));
             }
         }
+        self.kinds = db.kinds_on(self.link)?;
         Ok(message("hello", vec![("v", Uint(1)), ("ring", Text(l.ring.name().into())), ("caps", Array(caps))]))
     }
 
@@ -110,24 +129,28 @@ impl Talk {
         if caps.len() > 64 {
             return Err("too many capabilities".into());
         }
+        let mut takes = HashSet::new();
         for c in caps {
             let (id, major, roles) = (c.text("id")?, c.uint("major")?, c.list("roles")?);
             if id.is_empty() || id.len() > 128 {
                 return Err("bad id of a capability".into());
             }
-            // both of ours go both ways, so the other side has to do both as well
             let has = |r: &str| roles.iter().any(|x| matches!(x, Text(t) if t == r));
-            if has("send") && has("receive") && db.cap(id, major).is_some() && db.is_on(self.link, id)? {
-                self.both.insert((id.to_string(), major));
+            if has("receive") {
+                takes.insert((id.to_string(), major));
+            }
+            if db.cap(id, major).is_some() {
+                self.theirs.insert((id.to_string(), major), (has("send"), has("receive")));
             }
         }
         // the answer has the ring this person picked, before both are put together
         let mut out = if self.first { vec![] } else { vec![self.hello(db)?] };
         db.met(self.link, ring)?;
+        db.heard_theirs(self.link, &takes)?;
         self.met = true;
         let mut ids: Vec<Value> = vec![];
-        let mut offers = vec![];
-        let q = "SELECT id,cap,major,len,hash,about FROM outbox WHERE link=? AND state='waiting' ORDER BY len,rowid";
+        let (mut offers, mut forms) = (vec![], vec![]);
+        let q = "SELECT id,cap,major,len,hash,about,re,form FROM outbox WHERE link=? AND state='waiting' ORDER BY len,rowid";
         let mut s = db.db.prepare(q).map_err(err)?;
         let mut rows = s.query([self.link]).map_err(err)?;
         while let Some(r) = rows.next().map_err(err)? {
@@ -137,20 +160,27 @@ impl Talk {
             let about: Option<Vec<u8>> = r.get(5).map_err(err)?;
             let about = about.map_or(Ok(Map(vec![])), |a| Value::read(&a))?;
             ids.push(Bytes(id.to_vec()));
-            if self.both.contains(&(cap.clone(), major)) {
+            let (re, form): (Option<Id>, bool) = (r.get(6).map_err(err)?, r.get(7).map_err(err)?);
+            if self.goes(&(cap.clone(), major), form && re.is_some(), true) {
                 self.open_here.insert(id);
-                offers.push(message(
-                    "offer",
-                    vec![
-                        ("id", Bytes(id.to_vec())),
-                        ("cap", Text(cap)),
-                        ("major", Uint(major)),
-                        ("len", Uint(len)),
-                        ("hash", Bytes(hash)),
-                        ("about", about),
-                    ],
-                ));
+                if form {
+                    forms.push(id);
+                }
+                let mut v = vec![
+                    ("id", Bytes(id.to_vec())),
+                    ("cap", Text(cap)),
+                    ("major", Uint(major)),
+                    ("len", Uint(len)),
+                    ("hash", Bytes(hash)),
+                    ("about", about),
+                ];
+                v.extend(re.map(|r| ("ref", Bytes(r.to_vec()))));
+                offers.push(message("offer", v));
             }
+        }
+        // from now on the other side may have heard of them
+        for id in forms {
+            db.db.execute("UPDATE outbox SET offered=1 WHERE id=? AND NOT offered", [id]).map_err(err)?;
         }
         let n = ids.len().div_ceil(IDS_IN_ONE).max(1);
         for i in 0..n {
@@ -257,6 +287,8 @@ impl Talk {
             db.step()?;
             t.commit().map_err(err)?;
             db.sweep();
+            // it goes on, so it has read our `hello`
+            db.said(self.link, &self.kinds)?;
         }
         Ok(out)
     }
@@ -269,6 +301,7 @@ impl Talk {
     fn offer(&mut self, db: &Store, m: &Value) -> Res<Vec<Vec<u8>>> {
         let (id, hash): (Id, [u8; 32]) = (m.fixed("id")?, m.fixed("hash")?);
         let (cap, major, len) = (m.text("cap")?.to_string(), m.uint("major")?, m.uint("len")?);
+        let re: Option<Id> = m.get("ref").is_ok().then(|| m.fixed("ref")).transpose()?;
         let Map(about) = m.get("about")? else { return Err("bad about".into()) };
         let mut kept = vec![];
         Map(about.clone()).write(&mut kept);
@@ -292,10 +325,14 @@ impl Talk {
                 return Ok(vec![ack(&id, &hash)]);
             }
         }
-        let Some(c) = db.cap(&cap, major).filter(|_| self.both.contains(&(cap.clone(), major))) else {
+        let c = db.cap(&cap, major);
+        let form = c.is_some_and(|c| c.kind.is_some());
+        // an answer to a proposal is taken also where new ones aren't
+        let answer = form && re.is_some();
+        let Some(c) = c.filter(|_| self.goes(&(cap.clone(), major), answer, false)) else {
             return Ok(vec![refused(&id, "off")]);
         };
-        if !db.is_on(self.link, &cap)? {
+        if !answer && !db.is_on(self.link, &cap)? {
             return Ok(vec![refused(&id, "off")]);
         }
         if !(c.least..=c.most).contains(&len) {
@@ -326,9 +363,13 @@ impl Talk {
                 return Ok(vec![refused(&id, "too-many")]);
             }
         }
-        let q = "INSERT OR IGNORE INTO coming(link,id,cap,len,hash,bad,about,made,yes) VALUES(?,?,?,?,?,0,?,?,?)";
+        if form && !answer && row.is_none() && db.too_many_open(self.link)? {
+            return Ok(vec![refused(&id, "too-many")]);
+        }
+        let q = "INSERT OR IGNORE INTO coming(link,id,cap,len,hash,bad,about,made,yes,re,form)
+            VALUES(?,?,?,?,?,0,?,?,?,?,?)";
         let about = c.file.then_some(kept);
-        db.db.execute(q, params![self.link, id, cap, len, hash, about, now(), !ask]).map_err(err)?;
+        db.db.execute(q, params![self.link, id, cap, len, hash, about, now(), !ask, re, form]).map_err(err)?;
         db.step()?;
         if ask {
             self.news.push((cap, true));
@@ -447,11 +488,12 @@ impl Talk {
             let r = std::fs::File::open(p).and_then(|f| f.read_exact_at(&mut b, from));
             (c, r.map(|_| b).unwrap_or_default())
         });
-        let Some((cap, data)) = row.filter(|(c, _)| db.is_on(self.link, c).unwrap_or(false)) else {
+        let Some((cap, data)) = row.filter(|(c, _)| db.kind(c).is_some() || db.is_on(self.link, c).unwrap_or(false))
+        else {
             self.open_here.remove(&id);
             return Ok(vec![message("gone", vec![("id", Bytes(id.to_vec()))])]);
         };
-        if data.len() as u64 != len || !self.both.iter().any(|(c, _)| *c == cap) {
+        if data.len() as u64 != len || !self.ours.keys().any(|k| k.0 == cap && self.theirs.contains_key(k)) {
             return Err("bad want".into());
         }
         db.moves(&id, from + len);
@@ -525,8 +567,12 @@ impl Talk {
 
     /// It leaves the outbox; how it went stays for the person to see.
     fn settle(&mut self, db: &Store, id: &Id, state: &str, why: Option<&str>) -> Res<Vec<Vec<u8>>> {
-        let q = "UPDATE outbox SET state=?, why=?, body=NULL, made=? WHERE link=? AND id=? AND state='waiting'";
-        db.db.execute(q, params![state, why, now(), self.link, id]).map_err(err)?;
+        let t = db.db.unchecked_transaction().map_err(err)?;
+        if !db.settled(&t, self.link, id, state, why)? {
+            let q = "UPDATE outbox SET state=?, why=?, body=NULL, made=? WHERE link=? AND id=? AND state='waiting'";
+            t.execute(q, params![state, why, now(), self.link, id]).map_err(err)?;
+        }
+        t.commit().map_err(err)?;
         self.open_here.remove(id);
         db.step()?;
         db.sweep();
@@ -539,9 +585,10 @@ impl Talk {
             return self.finish_file(db, id);
         }
         let at = params![self.link, id];
-        let q = "SELECT cap,len,hash,bad FROM coming WHERE link=? AND id=?";
-        let f = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
-        let (cap, len, want, bad): (String, u64, [u8; 32], u32) = db.db.query_row(q, at, f).map_err(err)?;
+        let q = "SELECT cap,len,hash,bad,re FROM coming WHERE link=? AND id=?";
+        let f = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        let (cap, len, want, bad, re): (String, u64, [u8; 32], u32, Option<Id>) =
+            db.db.query_row(q, at, f).map_err(err)?;
         let mut data = Vec::with_capacity(len as usize);
         {
             let mut s = db.db.prepare("SELECT data FROM part WHERE link=? AND id=? ORDER BY at").map_err(err)?;
@@ -559,27 +606,46 @@ impl Talk {
             return Ok(None);
         }
         t.execute("DELETE FROM coming WHERE link=? AND id=?", at).map_err(err)?;
-        let on = db.is_on(self.link, &cap)?;
-        let answer = if good && on {
-            self.keep(db, &t, id, (&cap, len, &want), &data)?;
+        let form = db.kind(&cap).is_some();
+        let on = form && re.is_some() || db.is_on(self.link, &cap)?;
+        let (mut fits, mut news) = (good && on, true);
+        if fits && form {
+            match db.arrived(&t, self.link, id, &cap, re, &data)? {
+                Arrived::Unfit => fits = false,
+                Arrived::Reply => news = false,
+                Arrived::Proposal => {}
+            }
+        }
+        let answer = if fits {
+            if form {
+                self.remember(&t, id, (&cap, len, &want))?;
+            } else {
+                self.keep(db, &t, id, (&cap, len, &want), &data)?;
+            }
             ack(id, &want)
         } else {
             refused(id, if on { "damaged" } else { "off" })
         };
         db.step()?; // the transaction is dropped here: it never was
         t.commit().map_err(err)?;
-        if good && on {
+        if fits && news {
             self.news.push((cap, false));
         }
         db.step()?; // stored, but the other side doesn't hear of it
         Ok(Some(answer))
     }
 
+    /// The id, so that nothing appears twice.
+    fn remember(&self, t: &Transaction, id: &Id, (cap, len, hash): (&str, u64, &[u8; 32])) -> Res<()> {
+        t.execute("INSERT INTO stored VALUES(?,?,?,?,?)", params![self.link, id, cap, len, hash]).map_err(err)?;
+        Ok(())
+    }
+
     fn keep(&self, db: &Store, t: &Transaction, id: &Id, of: (&str, u64, &[u8; 32]), body: &[u8]) -> Res<()> {
-        let (cap, len, hash) = of;
+        let (cap, len, _) = of;
         let q = "INSERT INTO inbox(id,link,cap,made,seen,body,len) VALUES(?,?,?,?,0,?,?)";
         t.execute(q, params![id, self.link, cap, now(), body, len]).map_err(err)?;
-        t.execute("INSERT INTO stored VALUES(?,?,?,?,?)", params![self.link, id, cap, len, hash]).map_err(err)?;
+        self.remember(t, id, of)?;
         let keep = db.caps.iter().find(|c| c.id == cap).map_or(u32::MAX, |c| c.keep);
         let q = "DELETE FROM inbox WHERE rowid IN
             (SELECT rowid FROM inbox WHERE link=? AND cap=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)";

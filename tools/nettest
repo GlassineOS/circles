@@ -31,11 +31,35 @@ while True:
 '''
 
 
+# An app that offers events, as the calendar does. It keeps them in /d/events, by mark. Files in /d make it
+# misbehave: `gone` (what was planned can't be done), `hang` (done, but no answer comes).
+TOOL = {"version": 1, "id": "org.example.App", "name": "App", "command": ["/usr/share/glassine/tools/app"], "tools": [
+    {"name": "add", "changes": True, "propose": {"kind": "org.example.App.Event", "version": 1, "name": "Events", "title": "Propose an event",
+     "fields": [{"name": "title", "type": "text", "title": "What", "max": 200, "required": True},
+                {"name": "start", "type": "day-or-moment", "title": "Start", "required": True}]}}]}
+EVENT = "org.example.App.Event"
+APP = r'''#!/usr/bin/env python3
+import json, os, sys, time
+r = json.load(sys.stdin); os.makedirs("/d/events", exist_ok=True)
+say = lambda **a: print(json.dumps(a))
+open("/d/calls", "a").write(r["op"] + "\n")
+if r["op"] == "plan":
+    f = r["fields"]
+    say(ok=True, summary=f"Add on {f['start']}: {f['title']}", plan=f) if f["title"] != "never" else say(ok=False, error="The time has passed.")
+else:
+    p = "/d/events/" + r["mark"]
+    if os.path.exists("/d/gone"): say(ok=False, error="The calendar is gone.", stale=True); sys.exit()
+    if not os.path.exists(p): open(p, "w").write(json.dumps(r["plan"]))
+    if os.path.exists("/d/hang"): time.sleep(60)
+    say(ok=True)
+'''
+
+
 class Net:
     def __init__(self, name):
         self.name = f"circles-{name}-{os.getpid()}"
         self.dir = tempfile.mkdtemp(prefix="cn")
-        self.log, self.all = [], []
+        self.log, self.all, self.mounts = [], [], []
         run("docker", "network", "create", "--internal", "-o", "com.docker.network.bridge.inhibit_ipv4=true", self.name)
 
     def box(self, who, *cmd, **env):
@@ -46,7 +70,7 @@ class Net:
         e = [x for k, v in {"HOME": "/d", "XDG_RUNTIME_DIR": "/d", "GLASSINE_CIRCLES_LOG": "1", **env}.items() for x in ("-e", f"{k}={v}")]
         run("docker", "run", "-d", "--init", "--name", n, "--hostname", who + "s-device", "--network", self.name, "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "512m", *e,
-            "-v", f"{BIN}:/p:ro", "-v", f"{d}:/d", *MOUNTS, IMAGE, *cmd)
+            "-v", f"{BIN}:/p:ro", "-v", f"{d}:/d", *MOUNTS, *self.mounts, IMAGE, *cmd)
         return n
 
     def close(self):
@@ -109,7 +133,7 @@ class Person:
             if "state" in m:
                 self.state = m["state"]
             else:
-                self.answers[m.get("ok", m.get("error", m.get("doodle")))] = m
+                self.answers[next(m[k] for k in ("ok", "error", "doodle", "plan", "proposal") if k in m)] = m
 
     def do(self, what, fail=False, **k):
         self.n += 1
@@ -451,6 +475,87 @@ def test_stranger(net, say):
     longest = max(max(t) - min(t) for t in seen.values())
     assert len(seen) >= 16 and longest < 12, f"{len(seen)} names, one for {longest:.0f} s"
     say(f"10 doodles under attack; then {len(packets)} packets in 20 s: no name, {len(seen)} random ids, none for longer than {longest:.0f} s")
+
+
+def test_propose(net, say):
+    """Spec 003: an event is proposed, changed, accepted, declined, withdrawn, and cut off by a power failure."""
+    tools = os.path.join(net.dir, "tools")
+    os.makedirs(tools)
+    with open(f"{tools}/app", "w") as f:
+        f.write(APP)
+    os.chmod(f"{tools}/app", 0o755)
+    with open(f"{tools}/org.example.App.json", "w") as f:
+        json.dump(TOOL, f)
+    net.mounts = ["-v", f"{tools}:/usr/share/glassine/tools:ro"]
+    a, b = Person(net, "Clara"), Person(net, "Lena")
+    link(a, b)
+    at = lambda *n: os.path.join(net.dir, "lena", *n)
+    events = lambda: [json.load(open(at("events", f))) for f in os.listdir(at("events"))] if os.path.isdir(at("events")) else []
+    l = a.link()["id"]
+    lunch = {"title": "Lunch", "start": "2027-01-05T12:00+01:00"}
+    assert a.state["kinds"][0]["title"] == "Propose an event" and a.link()["can"] == [] and a.link()["caps"][EVENT] is False
+    a.do("proposal-send", fail=True, link=l, kind=EVENT, fields=lunch)
+    b.do("link-cap", link=b.link()["id"], cap=EVENT, on=True)
+    a.until("it can be proposed", lambda s: s["links"][0]["can"] == [EVENT], 10)
+    a.do("proposal-send", fail=True, link=l, kind=EVENT, fields={"title": "Lunch", "start": "tomorrow"})
+
+    def there(x, label, f=lambda p: True, secs=15):
+        return x.until(f"{label} for {x.name}", lambda s: next((p for p in s["proposals"] if p["label"] == label and f(p)), None), secs)
+
+    def send(label):
+        t = time.time()
+        a.do("proposal-send", link=l, kind=EVENT, fields={**lunch, "title": label})
+        p = there(b, label)
+        return p["id"], time.time() - t
+
+    i, t = send("Lunch")
+    there(a, "Lunch", lambda p: p["state"] == "open")
+    assert not os.path.exists(at("calls")), "a program ran before the person looked"
+    p = b.do("proposal-plan", id=i)
+    assert p["summary"] == "Add on 2027-01-05T12:00+01:00: Lunch", p
+    changed = {**lunch, "start": "2027-01-05T13:00+01:00"}
+    q = b.do("proposal-plan", id=i, fields=changed)
+    b.do("proposal-accept", fail=True, id=i, token=p["token"])
+    assert not events()
+    u = time.time()
+    b.do("proposal-accept", id=i, token=q["token"])
+    m = there(a, "Lunch", lambda p: p["state"] == "accepted")
+    say(f"proposed in {t:.2f} s, accepted in {time.time() - u:.2f} s")
+    g = a.do("proposal-get", id=m["id"])
+    assert (g["fields"], g["given"]) == (lunch, changed) and m["changed"] and events() == [changed]
+    there(b, "Lunch", lambda p: p["state"] == "done" and p["told"] == "told")
+    # no, taken back, and what the app can't do
+    i, _ = send("No")
+    b.do("proposal-decline", id=i)
+    there(a, "No", lambda p: p["state"] == "declined")
+    send("Back")
+    a.do("proposal-withdraw", id=there(a, "Back", lambda p: p["state"] == "open")["id"])
+    there(a, "Back", lambda p: p["state"] == "withdrawn")
+    assert not any(p["label"] in ("Back", "No") for p in b.fresh()["proposals"])
+    i, _ = send("never")
+    e = b.do("proposal-plan", fail=True, id=i)
+    assert e["text"] == "The time has passed."
+    i, _ = send("Stale")
+    open(at("gone"), "w").close()
+    b.do("proposal-accept", id=i, token=b.do("proposal-plan", id=i)["token"])
+    p = there(b, "Stale", lambda p: p["why"] == "stale")
+    assert p["state"] == "open" and p["text"] == "The calendar is gone."
+    os.remove(at("gone"))
+    # the power goes after the event was written and before Circles knows
+    i, _ = send("Cut")
+    open(at("hang"), "w").close()
+    b.do("proposal-accept", id=i, token=b.do("proposal-plan", id=i)["token"])
+    end = time.time() + 10
+    while len(events()) < 2 and time.time() < end:
+        time.sleep(.02)
+    b.stop()
+    os.remove(at("hang"))
+    assert there(a, "Cut")["state"] == "open"
+    b.start()
+    there(b, "Cut", lambda p: p["state"] == "done")
+    there(a, "Cut", lambda p: p["state"] == "accepted", 40)
+    assert len(events()) == 2, events()
+    say("a power cut while accepting: added once")
 
 
 def one(name, f):

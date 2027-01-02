@@ -2,16 +2,18 @@
 //! What the app sees and does (docs/service.md), and the one thread that handles everything in turn.
 
 use crate::adding::Adding;
+use crate::kinds::{from_json, to_json, Did, Offer};
 use crate::near::since_start;
 use crate::node::Node;
 use crate::{notify, Ev, DOODLE, FILE};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use circles_core::files::{copy, Ready};
 use circles_core::link::Peer;
+use circles_core::proposals::{Fields, Filled, Proposal};
 use circles_core::store::{id_name, now, Id, Link, Ring, Store};
 use circles_core::{err, unhex, Res};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -30,6 +32,7 @@ const MOST_FILES: usize = 100;
 enum Done {
     Yes,
     Doodle(String),
+    Proposal(Value),
     /// the answer comes when it is done
     Later,
 }
@@ -90,7 +93,24 @@ struct Ui {
     /// where copies of sent files are, and where received ones go
     out: PathBuf,
     into: PathBuf,
+    kinds: Vec<Offer>,
+    /// what was shown last for a proposal: only that can be accepted
+    plans: HashMap<(i64, Id), Shown>,
+    shown: u64,
+    /// an app is doing these right now
+    doing: HashSet<(i64, Id)>,
+    /// an app gave no answer: how often, and when it is asked again
+    again: HashMap<(i64, Id), (usize, Instant)>,
 }
+
+struct Shown {
+    token: String,
+    fields: Fields,
+    plan: String,
+}
+
+/// Seconds until an app that gave no answer is asked again.
+const AGAIN: [u64; 4] = [5, 60, 600, 3600];
 
 /// For tests: seconds for a turn and for an unconfirmed link, as `GLASSINE_CIRCLES_TEST=turn,wait`.
 fn times() -> (Duration, Duration) {
@@ -100,14 +120,17 @@ fn times() -> (Duration, Duration) {
     (next(900), next(300))
 }
 
-pub fn serve(socket: UnixListener, store: Store, out: PathBuf, into: PathBuf) -> Res<()> {
+pub fn serve(socket: UnixListener, store: Store, kinds: Vec<Offer>, out: PathBuf, into: PathBuf) -> Res<()> {
     let (ev, rx) = channel();
     let (turn, wait) = times();
     let node = Node::start(store, ev.clone(), turn)?;
     let e = ev.clone();
     std::thread::spawn(move || clients(socket, e));
     let (clients, tell) = (HashMap::new(), notify::start());
-    let mut ui = Ui { node, ev, clients, add: None, runs: 0, waiting: vec![], wait, tell, out, into };
+    let (plans, doing, again) = (HashMap::new(), HashSet::new(), HashMap::new());
+    let (add, waiting, runs, shown) = (None, vec![], 0, 0);
+    let mut ui = Ui { node, ev, clients, add, runs, waiting, wait, tell, out, into, kinds, plans, shown, doing, again };
+    ui.go_on(); // what was accepted before the power went
     let (mut dirty, mut sent) = (false, Instant::now() - BETWEEN);
     let mut aged = since_start();
     loop {
@@ -117,6 +140,8 @@ pub fn serve(socket: UnixListener, store: Store, out: PathBuf, into: PathBuf) ->
         } else {
             Duration::from_secs(if busy { 1 } else { 600 })
         };
+        let soon = ui.again.values().map(|a| a.1.saturating_duration_since(Instant::now())).min();
+        let d = soon.map_or(d, |s| d.min(s.max(BETWEEN)));
         match rx.recv_timeout(d) {
             Ok(e) => dirty |= ui.handle(e),
             Err(RecvTimeoutError::Timeout) => {}
@@ -128,6 +153,7 @@ pub fn serve(socket: UnixListener, store: Store, out: PathBuf, into: PathBuf) ->
             let s = ui.node.store();
             dirty |= s.age(since_start() - aged).unwrap_or(false);
             let _ = s.forget_outcomes(false);
+            let _ = s.hide_old_proposals(false);
             aged = since_start();
         }
         if dirty && sent.elapsed() >= BETWEEN {
@@ -158,7 +184,9 @@ impl Ui {
             Ev::Changed => {}
             Ev::Arrived(link, cap, asked) => {
                 let l = self.node.store().link(link);
+                let kind = self.kinds.iter().any(|k| k.id == cap);
                 let what = match (cap == DOODLE, asked) {
+                    _ if kind => notify::What::Proposal,
                     (true, _) => notify::What::Doodle,
                     (_, false) => notify::What::File,
                     _ => notify::What::Question,
@@ -170,6 +198,37 @@ impl Ui {
             Ev::Copied(client, n, links, files) => {
                 let r = files.and_then(|f| self.send_files(&links, &f));
                 self.say(client, r.map_or_else(|e| json!({"error": n, "why": e}), |_| json!({"ok": n})));
+            }
+            Ev::Planned(client, n, of, fields, r) => {
+                let a = match r {
+                    Ok(p) => {
+                        self.shown += 1;
+                        let token = format!("{}-{}", self.shown, circles_core::hex(&circles_core::random::<8>()));
+                        let a = json!({"plan": n, "summary": p.summary, "token": token});
+                        self.plans.insert(of, Shown { token, fields, plan: p.plan });
+                        a
+                    }
+                    Err(e) => json!({"error": n, "why": "app", "text": e}),
+                };
+                self.say(client, a);
+                return false;
+            }
+            Ev::Did(of, how) => {
+                self.doing.remove(&of);
+                let s = self.node.store();
+                let r = match how {
+                    Did::Done => s.done(of.0, &of.1),
+                    Did::Not(why, note) => s.not_done(of.0, &of.1, why, &note),
+                    Did::Unknown => Err("no answer".into()),
+                };
+                drop(s);
+                if r.is_ok() {
+                    self.again.remove(&of);
+                    self.node.ring(of.0, false);
+                } else {
+                    let a = self.again.entry(of).or_insert((0, Instant::now()));
+                    *a = (a.0 + 1, Instant::now() + Duration::from_secs(AGAIN[a.0.min(AGAIN.len() - 1)]));
+                }
             }
         }
         true
@@ -188,6 +247,9 @@ impl Ui {
                 changed = before["stage"] != after["stage"] || after["secs"] == 20;
             }
         }
+        if self.again.values().any(|a| a.1 <= Instant::now()) {
+            self.go_on();
+        }
         let (over, still): (Vec<_>, Vec<_>) = self.waiting.drain(..).partition(|w| w.1 <= Instant::now());
         self.waiting = still;
         for (id, _) in over {
@@ -196,6 +258,26 @@ impl Ui {
             changed = true;
         }
         changed
+    }
+
+    /// Asks the apps to do what was accepted and isn't known to be done. Each has a mark, so that asking
+    /// once more is harmless.
+    fn go_on(&mut self) {
+        let all = self.node.store().doing().unwrap_or_default();
+        let ids: HashSet<_> = all.iter().map(|p| (p.link, p.id)).collect();
+        self.again.retain(|k, _| ids.contains(k));
+        for p in all {
+            let of = (p.link, p.id);
+            if self.doing.contains(&of) || self.again.get(&of).is_some_and(|a| a.1 > Instant::now()) {
+                continue;
+            }
+            let Some(k) = self.kinds.iter().find(|k| k.id == p.cap).cloned() else { continue };
+            self.doing.insert(of);
+            let ev = self.ev.clone();
+            std::thread::spawn(move || {
+                let _ = ev.send(Ev::Did(of, k.act(p.plan.as_deref().unwrap_or_default(), &p.mark)));
+            });
+        }
     }
 
     fn push(&mut self) {
@@ -228,9 +310,13 @@ impl Ui {
             let Link { id, name, own_name, ring, active, made, .. } = l;
             let young = ring == Ring::Me && (0..WEEK).contains(&(t - made));
             let shown = own_name.as_ref().unwrap_or(&name);
+            let mut caps = json!({DOODLE: s.is_on(id, DOODLE)?, FILE: s.is_on(id, FILE)?});
+            for k in &self.kinds {
+                caps[&k.id] = s.is_on(id, &k.id)?.into();
+            }
             links.push(json!({
                 "id": id.to_string(), "name": name, "shown": shown, "ring": ring.name(), "active": active,
-                "here": here.contains(&id), "new": young, "caps": {DOODLE: s.is_on(id, DOODLE)?, FILE: s.is_on(id, FILE)?},
+                "here": here.contains(&id), "new": young, "caps": caps, "can": s.can_propose(id)?,
                 "waiting": outbox.iter().filter(|m| m.link == id && m.state == "waiting" && !m.asked).count(),
             }));
         }
@@ -264,10 +350,22 @@ impl Ui {
                     "name": m.name, "size": m.len, "why": m.why, "have": m.moved})
             })
             .collect();
+        let proposals: Vec<_> = s.proposals()?.iter().map(|p| {
+            // the first text says what it is about; everything else comes with `proposal-get`
+            let k = self.kinds.iter().find(|k| k.id == p.cap);
+            let names = k.and_then(|k| k.shown["fields"].as_array()).into_iter().flatten().filter(|f| f["type"] == "text");
+            let label = names.filter_map(|f| p.fields.get(f["name"].as_str()?)).next();
+            let label: String = if let Some(Filled::Text(t)) = label { t.chars().take(80).collect() } else { String::new() };
+            json!({"id": proposal_name(p), "link": p.link.to_string(), "mine": p.mine, "kind": p.cap, "secs": ago(p.made),
+                "state": p.state, "seen": p.seen, "label": label, "told": p.told, "why": p.why, "text": p.note,
+                "withdrawn": p.withdrawn, "changed": p.given.as_ref().is_some_and(|g| *g != p.fields),
+                "slow": self.again.contains_key(&(p.link, p.id)) && p.state == "doing"})
+        }).collect();
+        let kinds: Vec<_> = self.kinds.iter().map(|k| &k.shown).collect();
         Ok(json!({
             "v": 1, "me": {"name": name, "hidden": s.hidden()?, "new_keys": false}, "links": links,
             "add": self.add.as_ref().map(Adding::state), "doodles": got, "outbox": sent,
-            "files": files, "folder": self.into.file_name().map(|n| n.to_string_lossy()),
+            "kinds": kinds, "proposals": proposals, "files": files, "folder": self.into.file_name().map(|n| n.to_string_lossy()),
         }))
     }
 
@@ -277,6 +375,7 @@ impl Ui {
         let answer = match self.command(client, &c) {
             Ok(Done::Yes) => json!({"ok": n}),
             Ok(Done::Doodle(data)) => json!({"doodle": n, "data": data}),
+            Ok(Done::Proposal(v)) => json!({"proposal": n, "fields": v["fields"], "given": v["given"]}),
             Ok(Done::Later) => return,
             Err(e) => json!({"error": n, "why": e}),
         };
@@ -337,6 +436,14 @@ impl Ui {
             let (l, i) = text("id")?.split_once('-').ok_or("bad id")?;
             Ok((l.parse().map_err(err)?, sent(i)?))
         };
+        // `m`: one of ours
+        let proposal = || -> Res<(i64, Id, bool)> {
+            let t = text("id")?;
+            let (t, mine) = t.strip_prefix('m').map_or((t, false), |t| (t, true));
+            let (l, i) = t.split_once('-').ok_or("bad id")?;
+            Ok((l.parse().map_err(err)?, sent(i)?, mine))
+        };
+        let theirs = || proposal().and_then(|(l, i, mine)| if mine { Err("one of ours".into()) } else { Ok((l, i)) });
         match text("do")? {
             "name" => {
                 self.node.store().set_name(text("name")?.trim())?;
@@ -431,12 +538,80 @@ impl Ui {
                 let (l, i) = got()?;
                 self.node.store().delete(l, &i)?;
             }
+            "proposal-send" => {
+                let l = self.takers(&json!({"links": [text("link")?]}))?[0];
+                self.node.store().propose(l, text("kind")?, &from_json(&c["fields"])?)?;
+                self.node.ring(l, false);
+            }
+            "proposal-get" => {
+                let (l, i, mine) = proposal()?;
+                let p = self.node.store().proposal(l, &i, mine)?.ok_or("gone")?;
+                return Ok(Done::Proposal(
+                    json!({"fields": to_json(&p.fields), "given": p.given.as_ref().map(to_json)}),
+                ));
+            }
+            "proposal-withdraw" => {
+                let (l, i, mine) = proposal()?;
+                if !mine {
+                    return Err("not one of ours".into());
+                }
+                self.node.store().take_back(l, &i)?;
+                self.node.ring(l, false);
+            }
+            "proposal-seen" => {
+                let (l, i) = theirs()?;
+                self.node.store().see(l, &i)?;
+            }
+            "proposal-away" => {
+                let (l, i) = theirs()?;
+                self.node.store().put_away(l, &i, flag("on")?)?;
+            }
+            "proposal-plan" => {
+                let (l, i) = theirs()?;
+                let s = self.node.store();
+                let p = s.proposal(l, &i, false)?.filter(|p| matches!(&*p.state, "open" | "away")).ok_or("gone")?;
+                let fields = if c["fields"].is_null() { p.fields } else { from_json(&c["fields"])? };
+                s.kind(&p.cap).ok_or("no such kind")?.check(&fields)?;
+                let own = s.link(l)?.ok_or("gone")?.ring == Ring::Me;
+                drop(s);
+                self.plans.remove(&(l, i));
+                let k = self.kinds.iter().find(|k| k.id == p.cap).cloned().ok_or("no such kind")?;
+                let (ev, n) = (self.ev.clone(), c["n"].clone());
+                std::thread::spawn(move || {
+                    let r = k.plan(&fields, own);
+                    let _ = ev.send(Ev::Planned(client, n, (l, i), fields, r));
+                });
+                return Ok(Done::Later);
+            }
+            "proposal-accept" => {
+                let (l, i) = theirs()?;
+                let token = text("token")?;
+                // what was shown, and nothing that came after it
+                self.plans.get(&(l, i)).filter(|p| p.token == token).ok_or("changed")?;
+                let p = self.plans.remove(&(l, i)).ok_or("changed")?;
+                self.node.store().accept(l, &i, &p.fields, &p.plan)?;
+                self.go_on();
+            }
+            "proposal-decline" => {
+                let (l, i) = theirs()?;
+                self.node.store().decline(l, &i)?;
+                self.node.ring(l, false);
+            }
+            "proposal-forget" => {
+                let (l, i, mine) = proposal()?;
+                self.node.store().hide_proposal(l, &i, mine)?;
+            }
+            "proposal-clear" => self.node.store().hide_old_proposals(true)?,
             "outbox-withdraw" => self.node.store().withdraw(&sent(text("id")?)?)?,
             "outbox-clear" => self.node.store().forget_outcomes(true)?,
             _ => return Err("no such command".into()),
         }
         Ok(Done::Yes)
     }
+}
+
+fn proposal_name(p: &Proposal) -> String {
+    format!("{}{}", if p.mine { "m" } else { "" }, id_name(p.link, &p.id))
 }
 
 /// What the person is called on this device: their full name, else the login name.

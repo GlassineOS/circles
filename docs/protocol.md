@@ -328,7 +328,7 @@ gets something new to do after its `idle` connects again.
 |---|---|---|
 | `hello` | `v`: highest version, `ring`: `me` or `friend`, `caps`: list of `{id, major, roles}` | what this account switched on for this link; roles are what this side does: `send`, `receive` |
 | `outstanding` | `ids`: up to 2000, `last`: true or false | section 8.3 |
-| `offer` | `id`: 16 bytes, `cap`, `major`, `len`, `hash`: 32 bytes, `about`: map of at most 1 KiB | "I have this for you". `about` belongs to the capability |
+| `offer` | `id`: 16 bytes, `cap`, `major`, `len`, `hash`: 32 bytes, `about`: map of at most 1 KiB, and optionally `ref`: 16 bytes | "I have this for you". `about` belongs to the capability. `ref` is the id of an earlier message of this link, in either direction |
 | `want` | `id`, `from`, `len` | "send me these bytes", at most 256 KiB |
 | `chunk` | `id`, `from`, `data`: 1 to 60,000 bytes | |
 | `ack` | `id`, `hash` | stored safely |
@@ -349,6 +349,12 @@ announcement.
 
 Two sides use a capability if both list it with the same major version, one with `send` and the
 other with `receive`. Everything about it is checked again by the receiving side for each message.
+
+**A message can refer to an earlier one** with `ref`. The protocol passes it on and gives it no
+meaning: it doesn't check that there is such a message. A capability can say that messages with `ref`
+go either way, whatever the roles, as long as both sides list it: so an answer can reach a side that
+only sends. Who doesn't know `ref` ignores it. It can't be changed later: what the first `offer` of an id
+said counts.
 
 ## 7. Removing a link
 
@@ -480,6 +486,9 @@ aren't part of this version.
 
 [review.md](review.md) lists what the tests show for each property of section 10. The prototype's
 differences are in [prototype.md](prototype.md).
+
+`ref` and its use by proposals ([proposals.md](proposals.md)) came on 2027-01-02, after the reviews that
+[review.md](review.md) lists.
 
 ## 12. Unsolved
 

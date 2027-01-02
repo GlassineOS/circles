@@ -42,6 +42,7 @@ fn caps() -> Vec<Cap> {
         on: true,
         file,
         ask: file,
+        kind: None,
     };
     vec![c("test.any", false), c(CAP, true)]
 }

@@ -26,7 +26,12 @@ After connecting, and after every change, the whole **state** (never more than 5
     "name": null, "size": 524288, "have": null, "why": null}],
   "files": [{"id": "ef…", "link": "3f…", "secs": 5, "state": "asks", "name": "book.epub", "size": 70000,
     "have": 0, "moving": false}],
-  "folder": "Downloads"
+  "folder": "Downloads",
+  "kinds": [{"id": "org.glassine.Calendar.Event", "app": "Calendar", "name": "Events", "title": "Propose an event",
+    "fields": [{"name": "title", "type": "text", "title": "What", "max": 200, "required": true}]}],
+  "proposals": [{"id": "gh…", "link": "3f…", "mine": false, "kind": "org.glassine.Calendar.Event", "secs": 9,
+    "state": "open", "seen": false, "label": "Lunch", "told": null, "why": null, "text": null,
+    "withdrawn": false, "changed": false, "slow": false}]
 }}
 ```
 
@@ -43,6 +48,19 @@ After connecting, and after every change, the whole **state** (never more than 5
   bytes that went over, while it moves. `name` is a file's; a doodle has none.
 - `files` from others. `state`: `asks` (the person has to answer), `coming` (accepted; `moving` if
   right now), or `here`: it is in the folder that is called `folder`, under `name`.
+
+- `kinds`: what can be proposed, from the installed apps, in the person's language. `fields` are as in
+  the tool's declaration, without translations. Each kind is also in a link's `caps`: whether it is switched on for
+  that person. A link's `can` lists the kinds that they switched on for us: only those can be proposed.
+- `proposals`, newest first. `label`: the start of the first text field; `proposal-get` gives
+  all. What is over stays until `proposal-forget`, and for at most a week.
+  - `mine`: `waiting`, `open` (no answer yet), `withdrawing`, `accepted` (`changed`: with other fields),
+    `declined`, `withdrawn`, `ended`, or `refused` (`why` is the protocol's word). A late answer
+    brings one back.
+  - Theirs: `open`, `away`, `doing` (`slow`: the app gave no answer yet and is asked again), or `done`.
+    `told`: does the other person know? `waiting`, `told`, or `not`. `withdrawn`: they took it back, but
+    it was accepted already. `open` with `why`: the app couldn't do it. `stale`: ask for a new plan.
+    `failed`: `text` is what the app said. What was declined, withdrawn or has ended just goes.
 
 `add` is `null` while "Add someone" is closed. Else `{"stage": …}` with:
 
@@ -63,7 +81,9 @@ becomes `null` by itself after 5 minutes without use.
 Answers to a command: `{"ok": N}` or `{"error": N, "why": "…"}`, with the command's `n`. `why` is
 for the log, not for the person, except `full` (1000 messages wait already), and for files `room`
 and `no-file`. The answer to `file-send` comes when the copies are made, which can take long. `doodle-get` is
-answered with `{"doodle": N, "data": "<base64>"}`.
+answered with `{"doodle": N, "data": "<base64>"}`, `proposal-get` with `{"proposal": N, "fields": {…}, "given":
+{…} or null}` (`given`: as it was accepted), and `proposal-plan` with `{"plan": N, "summary": "…", "token": "…"}` or
+with the error `app`, whose `text` is the app's own words or empty.
 
 ## From the app
 
@@ -89,6 +109,16 @@ answered with `{"doodle": N, "data": "<base64>"}`.
 | `file-accept` | `id` of `files` | fails with `room` |
 | `file-decline` | `id` of `files` | also stops one that is `coming` |
 | `file-forget` | `id` of `files` | takes it off the list; the file stays |
+| `proposal-send` | `link`, `kind`, `fields` | fails with `off`, `too-many` (20 without an answer), `full` |
+| `proposal-get` | `id` | |
+| `proposal-withdraw` | `id` of ours | |
+| `proposal-seen` | `id` | |
+| `proposal-plan` | `id`, maybe other `fields` | what would happen; changes nothing. Show `summary`, whole |
+| `proposal-accept` | `id`, `token` of the last plan | fails with `changed` if another was made since |
+| `proposal-decline` | `id` | the other person is told: say so before |
+| `proposal-away` | `id`, `on` | out of the way without an answer, or back |
+| `proposal-forget` | `id` | off the list, if it is over |
+| `proposal-clear` | – | everything that is over |
 | `outbox-withdraw` | `id` | |
 | `outbox-clear` | – | forgets what was delivered, refused or ended |
 
