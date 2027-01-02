@@ -22,6 +22,12 @@ fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     m.finalize().into_bytes().into()
 }
 
+/// False for a point of low order: with such a key every exchange gives zeros, so it proves nothing.
+/// Which private key is used for the question makes no difference.
+pub fn shares(key: &[u8; 32]) -> bool {
+    x25519_dalek::StaticSecret::from(random::<32>()).diffie_hellman(&(*key).into()).was_contributory()
+}
+
 /// By this secret `seeker` recognises `announcer`. Both work it out from the account keys, so it is
 /// never stored or sent and can't get out of step. Each direction has its own, so that a question
 /// can't be thrown back.

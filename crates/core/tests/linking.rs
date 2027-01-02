@@ -192,3 +192,32 @@ fn names_that_could_mislead_are_refused() {
         }
     }
 }
+
+/// Points of low order: with them every exchange gives zeros, whoever has the private key.
+#[test]
+fn a_key_that_shares_no_secret_is_refused() {
+    let low = [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    ];
+    for k in low {
+        let key: [u8; 32] = circles_core::unhex(k).unwrap().try_into().unwrap();
+        let (a, b) = pipes();
+        let (mut f, start) = Attempt::first(Peer { name: "Lena".into(), key }, a.hash, "Clara").unwrap();
+        let mut s = Attempt::second(peer("Clara"), b.hash, &start).unwrap();
+        let commit = s.accept().unwrap();
+        let fk = f.read(commit).unwrap().unwrap();
+        let sk = s.read(fk).unwrap().unwrap();
+        f.read(sk).unwrap();
+        let taps = s.pictures().unwrap();
+        f.read(s.choose(&taps).unwrap()).unwrap();
+        let bad = f.choose(&taps).unwrap();
+        assert!(s.read(bad).is_err(), "{k}");
+        assert!(s.peer().is_none(), "{k}");
+    }
+}
