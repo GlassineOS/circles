@@ -195,6 +195,7 @@ day *(guess)*, the next message goes to another.
 | The helper keeps back a receipt | The sender reads "handed on" and not "Delivered", until they meet |
 | The helper hands on late | The message appears late. What may not be late never goes there |
 | All one-time keys are used, 50 messages without a receipt | Further ones wait on the sender's device |
+| A reply comes before what it refers to, such as a withdrawal before its proposal ([spec 003](../specs/003-proposals/spec.md)) | **Not solved here yet.** The recipient has to remember the withdrawal for as long as a helper could still hand on the proposal. Between two devices directly it can't happen |
 | A power cut at any step | A.3 step 4 and A.4 step 5: sealed again with new keys, or opened again and recognised |
 | The recipient's keys are stolen | What is in the box opens, and what is sealed with the keys that are left, until the next meeting. What was received before doesn't |
 
