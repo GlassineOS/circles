@@ -150,6 +150,12 @@ The numbers are those of protocol.md, section 10. "Core" is without a network, "
 | 15 | the grid shows the middleman | core: 300 attacks | people haven't tried it |
 | 16 | a relay with other addresses fails | core: `only_linked_accounts_recognise_each_other` | |
 
+**Proposals** ([proposals.md](proposals.md)) came after the reviews above. An AI review of their design is
+worked into the spec, and nobody outside has looked at the code. They are the first content from a linked
+person that reaches a program of another package. Core: 1000 proposals with cuts and failures at random steps, each
+done at most once and never without a yes, and fields meant to do harm. Net: `propose`, with a stop while
+an app is at work.
+
 Random bytes are thrown at both decoders. There is no coverage-guided fuzzing. Fixed values exist for `H`,
 the recognition secret and both tags (`channel.rs`), **not for the commitment, the pictures and the
 MAC**: the library makes its own temporary keys. There is no second implementation and no formal model.

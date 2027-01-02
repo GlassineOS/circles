@@ -11,7 +11,7 @@ mod common;
 use common::talk;
 
 fn cap(id: &str, least: u64, most: u64, keep: u32, on: bool) -> Cap {
-    Cap { id: id.into(), major: 1, least, most, days: 30, keep, on, file: false, ask: false }
+    Cap { id: id.into(), major: 1, least, most, days: 30, keep, on, file: false, ask: false, kind: None }
 }
 fn caps() -> Vec<Cap> {
     vec![cap("test.any", 1, 1 << 20, 1000, true), cap("test.few", 1, 100, 3, true), cap("test.off", 1, 100, 9, false)]

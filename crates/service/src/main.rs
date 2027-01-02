@@ -4,6 +4,7 @@
 //! (docs/service.md). An account without links sends nothing and answers nothing.
 
 mod adding;
+mod kinds;
 mod near;
 mod node;
 mod notify;
@@ -14,7 +15,8 @@ mod ui;
 mod wire;
 
 use circles_core::files::Ready;
-use circles_core::store::{Cap, Store};
+use circles_core::proposals::Fields;
+use circles_core::store::{Cap, Id, Store};
 use circles_core::{err, Res};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,10 @@ pub enum Ev {
     Arrived(i64, String, bool),
     /// the copies for `file-send` are made: whose command it was, for which links, and what they are called
     Copied(u64, serde_json::Value, Vec<i64>, Res<Vec<(String, Ready)>>),
+    /// what an app would do with a proposal: whose command it was, for which one, with which fields
+    Planned(u64, serde_json::Value, (i64, Id), Fields, Result<kinds::Planned, String>),
+    /// how it went when an app was asked to do it
+    Did((i64, Id), kinds::Did),
 }
 
 pub const DOODLE: &str = "org.glassine.Doodle";
@@ -48,6 +54,7 @@ fn caps() -> Vec<Cap> {
         on: true,
         file,
         ask: file,
+        kind: None,
     };
     vec![c(DOODLE, 524_288, 524_288, 200, false), c(FILE, 0, 1 << 40, 100, true)]
 }
@@ -90,9 +97,11 @@ fn run() -> Res<()> {
     private(&data)?;
     let (out, into) = (data.join("out"), downloads()?);
     private(&out)?;
-    let store = Store::open(&data.join("store.db"), caps())?.with_files(out.clone(), into.clone())?;
+    let kinds = kinds::installed();
+    let all = caps().into_iter().chain(kinds.iter().map(|k| k.cap())).collect();
+    let store = Store::open(&data.join("store.db"), all)?.with_files(out.clone(), into.clone())?;
     store.drop_unconfirmed(None)?;
-    ui::serve(socket, store, out, into)
+    ui::serve(socket, store, kinds, out, into)
 }
 
 fn main() {

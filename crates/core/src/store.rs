@@ -4,6 +4,7 @@
 
 use crate::cbor::Value;
 use crate::files::{self, Files, Part, Ready};
+use crate::proposals::Kind;
 use crate::{err, hash, hex, link, random, Keys, Res};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::cell::{Cell, RefCell};
@@ -31,6 +32,8 @@ pub struct Cap {
     pub file: bool,
     /// The person is asked first: always if it comes from a friend, from "me" only if it is big.
     pub ask: bool,
+    /// Its messages are proposals and the answers to them. Being switched on means to take proposals.
+    pub kind: Option<Kind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +122,7 @@ pub(crate) const QUESTIONS: u32 = 20;
 /// A file of more than this is asked about even if it comes from "me".
 const BIG: u64 = 1 << 30;
 pub const MOST_WAITING: u32 = 1000;
-const DAY: i64 = 86_400;
+pub(crate) const DAY: i64 = 86_400;
 const MOVING: Duration = Duration::from_secs(15);
 
 pub struct Store {
@@ -181,6 +184,26 @@ const SECOND: &str = "
     PRAGMA user_version=2;
     COMMIT;";
 
+/// What version 3 added: a message can refer to another (`re`), and proposals (`form`).
+const THIRD: &str = "
+    BEGIN;
+    ALTER TABLE outbox ADD COLUMN re BLOB;
+    ALTER TABLE outbox ADD COLUMN form INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE outbox ADD COLUMN offered INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE coming ADD COLUMN re BLOB;
+    ALTER TABLE coming ADD COLUMN form INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE link ADD COLUMN said TEXT NOT NULL DEFAULT '';
+    CREATE TABLE theirs(
+        link INTEGER NOT NULL REFERENCES link ON DELETE CASCADE, cap TEXT NOT NULL, major INTEGER NOT NULL,
+        PRIMARY KEY(link, cap, major)) WITHOUT ROWID;
+    CREATE TABLE proposal(
+        id BLOB NOT NULL, link INTEGER NOT NULL REFERENCES link ON DELETE CASCADE, mine INTEGER NOT NULL,
+        cap TEXT NOT NULL, made INTEGER NOT NULL, left INTEGER NOT NULL, fields BLOB NOT NULL, state TEXT NOT NULL,
+        seen INTEGER NOT NULL, mark BLOB NOT NULL, given BLOB, plan TEXT, reply BLOB, told TEXT, why TEXT, note TEXT,
+        withdrawn INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(link, id, mine));
+    PRAGMA user_version=3;
+    COMMIT;";
+
 /// The time of this device, for what the person reads only. Nothing in the protocol depends on it.
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -210,12 +233,15 @@ impl Store {
     fn with(db: Connection, caps: Vec<Cap>) -> Res<Store> {
         db.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
         let v: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(err)?;
-        if v > 2 {
+        if v > 3 {
             return Err("the store is a newer version's".into());
         }
         db.execute_batch(TABLES).map_err(err)?;
         if v < 2 {
             db.execute_batch(SECOND).map_err(err)?;
+        }
+        if v < 3 {
+            db.execute_batch(THIRD).map_err(err)?;
         }
         for c in caps.iter().filter(|c| c.on) {
             db.execute("INSERT OR IGNORE INTO switch SELECT id,?,1 FROM link", [&c.id]).map_err(err)?;
@@ -361,17 +387,29 @@ impl Store {
             return Err("no such capability".into());
         }
         let q = "INSERT INTO switch VALUES(?,?,?) ON CONFLICT(link,cap) DO UPDATE SET is_on=excluded.is_on";
+        let t = self.db.unchecked_transaction().map_err(err)?;
         self.db.execute(q, params![link, cap, on]).map_err(err)?;
-        Ok(())
+        if !on {
+            self.close_kind(link, cap)?;
+        }
+        t.commit().map_err(err)
     }
 
     // ---- sending ----
 
     /// Puts a copy for one link into the outbox. Only then is it sent.
     pub fn send(&self, link: i64, cap: &str, body: &[u8]) -> Res<Id> {
+        if self.kind(cap).is_some() {
+            return Err("no such content".into());
+        }
         let id: Id = random();
-        self.put(id, link, cap, body.len() as u64, hash(&[body]), Some(body), None)?;
+        self.put(id, link, cap, body.len() as u64, hash(&[body]), Some(body), None, None)?;
         Ok(id)
+    }
+
+    /// A proposal, or an answer to the one that `re` names.
+    pub(crate) fn put_message(&self, id: Id, link: i64, cap: &str, body: &[u8], re: Option<&Id>) -> Res<()> {
+        self.put(id, link, cap, body.len() as u64, hash(&[body]), Some(body), None, re)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -384,6 +422,7 @@ impl Store {
         hash: [u8; 32],
         body: Option<&[u8]>,
         about: Option<Vec<u8>>,
+        re: Option<&Id>,
     ) -> Res<()> {
         let c = self.caps.iter().find(|c| c.id == cap).ok_or("no such capability")?;
         if c.file != body.is_none() {
@@ -392,16 +431,19 @@ impl Store {
         if !(c.least..=c.most).contains(&len) {
             return Err("size".into());
         }
-        if !self.is_on(link, cap)? {
+        if c.kind.is_none() && !self.is_on(link, cap)? {
             return Err("off".into());
         }
         if self.waiting(link)? >= MOST_WAITING {
             return Err("full".into());
         }
-        let q = "INSERT INTO outbox(id,link,cap,major,len,hash,left,made,state,body,about)
-            VALUES(?,?,?,?,?,?,?,?,'waiting',?,?)";
+        let q = "INSERT INTO outbox(id,link,cap,major,len,hash,left,made,state,body,about,re,form)
+            VALUES(?,?,?,?,?,?,?,?,'waiting',?,?,?,?)";
         let left = c.days.min(30) as i64 * DAY;
-        self.db.execute(q, params![id, link, cap, c.major, len, hash, left, now(), body, about]).map_err(err)?;
+        let form = c.kind.is_some();
+        self.db
+            .execute(q, params![id, link, cap, c.major, len, hash, left, now(), body, about, re, form])
+            .map_err(err)?;
         Ok(())
     }
 
@@ -412,8 +454,8 @@ impl Store {
         let mut about = vec![];
         Value::Map(vec![("name".into(), Value::Text(files::clean_name(name)))]).write(&mut about);
         std::fs::hard_link(&copy.path, f.sent(&id)).map_err(err)?;
-        let r =
-            files::sync_folder(&f.out).and_then(|_| self.put(id, link, cap, copy.len, copy.hash, None, Some(about)));
+        let r = files::sync_folder(&f.out)
+            .and_then(|_| self.put(id, link, cap, copy.len, copy.hash, None, Some(about), None));
         if r.is_err() {
             let _ = std::fs::remove_file(f.sent(&id));
         }
@@ -535,15 +577,36 @@ impl Store {
     pub fn has_work(&self, link: i64) -> Res<bool> {
         let q = "SELECT EXISTS(SELECT 1 FROM link WHERE id=?1 AND active=0)
             OR EXISTS(SELECT 1 FROM outbox JOIN switch USING(link,cap) WHERE link=?1 AND state='waiting' AND is_on
-                AND NOT later)
-            OR EXISTS(SELECT 1 FROM coming JOIN switch USING(link,cap) WHERE link=?1 AND is_on AND yes)
+                AND NOT later AND NOT form)
+            OR EXISTS(SELECT 1 FROM coming JOIN switch USING(link,cap) WHERE link=?1 AND is_on AND yes AND NOT form)
             OR EXISTS(SELECT 1 FROM declined JOIN switch USING(link,cap) WHERE link=?1 AND is_on AND NOT told)";
-        self.db.query_row(q, [link], |r| r.get(0)).map_err(err)
+        if self.db.query_row(q, [link], |r| r.get(0)).map_err(err)? {
+            return Ok(true);
+        }
+        // the other side hasn't heard which kinds are on here
+        let said: Option<String> =
+            self.db.query_row("SELECT said FROM link WHERE id=?", [link], |r| r.get(0)).optional().map_err(err)?;
+        if said.is_some_and(|s| self.kinds_on(link).is_ok_and(|k| k != s)) {
+            return Ok(true);
+        }
+        // proposals only while the other side takes them, answers always
+        let mut s = self
+            .db
+            .prepare("SELECT DISTINCT cap,major,re IS NOT NULL FROM outbox WHERE link=? AND form AND state='waiting'")
+            .map_err(err)?;
+        let v = s.query_map([link], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?, r.get::<_, bool>(2)?)));
+        for x in v.map_err(err)? {
+            let (cap, major, answer) = x.map_err(err)?;
+            if self.cap(&cap, major).is_some() && (answer || self.takes_there(link, &cap, major)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Newest first.
     pub fn outbox(&self) -> Res<Vec<Sent>> {
-        let q = "SELECT id,link,cap,made,state,about,len,why,later FROM outbox ORDER BY rowid DESC";
+        let q = "SELECT id,link,cap,made,state,about,len,why,later FROM outbox WHERE NOT form ORDER BY rowid DESC";
         let mut s = self.db.prepare(q).map_err(err)?;
         let f = |r: &Row| {
             let (id, state): (Id, String) = (r.get(0)?, r.get(4)?);
@@ -565,7 +628,7 @@ impl Store {
     }
 
     pub fn withdraw(&self, id: &Id) -> Res<()> {
-        self.db.execute("DELETE FROM outbox WHERE id=?", [id]).map_err(err)?;
+        self.db.execute("DELETE FROM outbox WHERE id=? AND NOT form", [id]).map_err(err)?;
         self.sweep();
         Ok(())
     }
@@ -581,13 +644,14 @@ impl Store {
     pub fn age(&self, secs: u64) -> Res<bool> {
         let t = self.db.unchecked_transaction().map_err(err)?;
         t.execute("UPDATE outbox SET left=left-? WHERE state='waiting'", [secs as i64]).map_err(err)?;
+        let p = self.age_proposals(&t, secs)?;
         let q = "UPDATE outbox SET state='ended', body=NULL, made=? WHERE state='waiting' AND left<=0";
         let n = t.execute(q, [now()]).map_err(err)?;
         t.commit().map_err(err)?;
         if n > 0 {
             self.sweep();
         }
-        Ok(n > 0)
+        Ok(p || n > 0)
     }
 
     // ---- received ----

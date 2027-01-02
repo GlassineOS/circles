@@ -2,7 +2,8 @@
 
 **Feature Branch**: `003-proposals`
 **Created**: 2027-01-02
-**Status**: Draft, revised 2027-01-02 after an outside AI review. Nothing is built.
+**Status**: Draft, revised 2027-01-02 after an outside AI review. Protocol and service are built
+([docs/proposals.md](../../docs/proposals.md)), the screens aren't.
 **Input**: "If Alice has a create_event tool via her planner app, Bob should be able to see a
 'Create Event' button/form when interacting with her connection. Ultimately, it could also show up
 in Bob's assistant for agentic use." And: "maybe the entire framing should be built around 'Propose
@@ -220,6 +221,7 @@ What the sender reads:
 | Being withdrawn | the other device has the withdrawal. Then "Withdrawn", or "Ended" if they never meet |
 | Accepted, Declined | final |
 | Withdrawn, Ended | final, unless an "accepted" or "declined" still arrives |
+| Not taken | final: the other device refused it, for example because too many are open there |
 
 What the receiver's device keeps:
 

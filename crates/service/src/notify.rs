@@ -17,6 +17,7 @@ pub enum What {
     Doodle,
     File,
     Question,
+    Proposal,
 }
 
 /// Names of links from whom something came go in. A new one of the same kind replaces the last.
@@ -41,6 +42,8 @@ fn send(who: &str, what: What, old: u32) -> zbus::Result<u32> {
         (What::Doodle, false) => format!("A doodle from {who}"),
         (What::File, true) => format!("Eine Datei von {who}"),
         (What::File, false) => format!("A file from {who}"),
+        (What::Proposal, true) => format!("{who} schlägt dir etwas vor"),
+        (What::Proposal, false) => format!("{who} proposes something to you"),
         (What::Question, true) => format!("{who} möchte dir eine Datei schicken"),
         (What::Question, false) => format!("{who} wants to send you a file"),
     };
