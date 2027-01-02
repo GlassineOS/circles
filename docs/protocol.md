@@ -1,7 +1,8 @@
 # Contract: link between two accounts, version 1
 
-Status: third draft, 2027-01-01, after outside AI reviews of the first two. Nothing has shipped,
-so everything here can still change. Belongs to [spec 001](../specs/001-linked-accounts/spec.md)
+Status: third draft, 2027-01-01, after outside AI reviews of the first two. A first version that
+follows it can be installed for trying out. Everything here can still change. No expert has
+reviewed it: [review.md](review.md) is the way in for one. Belongs to [spec 001](../specs/001-linked-accounts/spec.md)
 (what and why) and [tech-stack.md](tech-stack.md) (with which parts). Where they disagree about
 bytes, order or limits, this file counts.
 
@@ -9,8 +10,7 @@ It covers finding, linking, checking and delivery. It names no capability: doodl
 contracts of their own. MUST, MUST NOT and MAY are meant strictly. A number marked *(guess)*
 hasn't been measured or tried.
 
-**Tried** means that the prototype does it this way. Section 11 lists where the prototype differs,
-and section 12 what is unsolved. A reviewer may want to start there.
+Section 11 lists where the code differs, and section 12 what is unsolved. A reviewer may want to start there.
 
 ## 1. Parties and terms
 
@@ -138,8 +138,8 @@ After the choice all others are closed.
   process ends.
 - First refuses an `identity` with another name than the one its person picked, second one with
   another name than in `start`.
-- Any other order, a second message of a kind, a failed check, a key of zeros or one's own account
-  key ends the attempt.
+- Any other order, a second message of a kind, a failed check, one's own account key, or a key with
+  which X25519 gives all zeros (a point of low order) ends the attempt.
 
 ### 4.4 Pictures and MAC
 
@@ -463,20 +463,19 @@ its own temporary keys.
 Sealed messages, which a third device can carry, are designed in [helper.md](helper.md), part A. They
 aren't part of this version.
 
-## 11. Where the prototype differs
+## 11. Where the code differs
 
-The prototype was thrown together to try this protocol and isn't published.
-[prototype.md](prototype.md) has its results.
+`crates/core` and `crates/service`, 2027-01-02:
 
-| Section | Prototype |
+| Section | Code |
 |---|---|
-| 3 | no strict decoding, byte arrays as lists of numbers, `chunk` says `offset` for `from` |
-| 4.3 | no list to choose from: it takes the expected name and says no to others |
-| 4.5, 4.6 | a script taps; no rings; the link is stored right after the pictures, and its 5 minutes start with the next program |
-| 5.1, 5.3 | 4-second turns, a retry every second, no longer pauses, no limit of 32 asked, no limit for one address |
-| 6.3 | no `later`, `about`, `ring` or version check |
-| 8.1 | no end of a message |
-| – | the lockdown's filter is written by hand; the real one uses `libseccomp` |
+| 4.2 | A connection takes one of the 8 places as soon as it is open, not only after its `start`. Each step has 5 seconds and not 3 for all. So 8 addresses that only connect can keep others out for some seconds, again and again |
+| 4.6 | No login password is asked for "Me" |
+| 6.4 | A higher version in both `hello` isn't noticed yet. There is only version 1 |
+| 2 | The private key is in the account's database, readable by the account only |
+
+[review.md](review.md) lists what the tests show for each property of section 10. The prototype's
+differences are in [prototype.md](prototype.md).
 
 ## 12. Unsolved
 

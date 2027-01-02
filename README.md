@@ -17,6 +17,7 @@ nobody who knows cryptography has reviewed it.
 
 | Read | For |
 |---|---|
+| [For an expert reviewer](docs/review.md) | what we ask, who attacks, what we know is weak, what the tests show |
 | [Spec 001](specs/001-linked-accounts/spec.md) | what the first step does and why: linking, doodles, files |
 | [The link protocol](docs/protocol.md) | every message, size and rule, and what is unsolved (section 12) |
 | [The service and the app](docs/service.md) | how the two speak, and the formats of a doodle and a file |
@@ -28,7 +29,7 @@ nobody who knows cryptography has reviewed it.
 [`trial/index.html`](trial/index.html) is a page to try the comparison of pictures in a browser. Its
 host section gives away the trick, so open it before the person does.
 
-If you find a hole in the protocol, please open an issue. Nothing has shipped that it could harm.
+If you find a hole in the protocol, please open an issue. The only users so far are the maintainer's own devices.
 
 ## Parts, building, tests
 

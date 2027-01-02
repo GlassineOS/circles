@@ -9,6 +9,9 @@ emulated ARMv7 a database read sometimes fails, probably the emulator's fault
 ([prototype.md](prototype.md)). Files, sleep and power use are untested. The exact rules, and what
 is unsolved, are in [protocol.md](protocol.md).
 
+**Since then** a first version was built and runs on real devices. This text is kept as the reasoning
+behind it. [review.md](review.md) has the present state, for an expert.
+
 ## For reviewers
 
 Attack this. Find where it breaks a promise below, what is still over-built, and which component
@@ -117,13 +120,13 @@ crates.io on 2026-12-31.
 | Secure channel | Noise, `snow` 0.10.3 | no | raw keys, no certificates; one audit (Trail of Bits, 2024, of an older version) | – |
 | Linking | Matrix SAS verification, `vodozemac` 0.12.0 | no | published, has the commitment step, implemented in Rust | PAKE with a code: needs an audited library, and a code can be overheard |
 | Discovery | mDNS/DNS-SD, `mdns-sd` 0.23.1, in `circles-outside` | no | widely supported; brings a thread of its own, no async | a multicast packet of our own |
-| Wire encoding | CBOR, strict profile: limits before allocation, no duplicate keys. Crate not chosen; the prototype's `ciborium` isn't strict | no | compact, has byte strings | Protobuf |
+| Wire encoding | CBOR, strict profile: limits before allocation, no duplicate keys. Our own small decoder (`cbor.rs`); the prototype's `ciborium` wasn't strict | no | compact, has byte strings | Protobuf |
 | Storage | SQLite, `rusqlite` 0.44.0 bundled, WAL, `synchronous=FULL` | no | transactions | – |
 | Key storage | freedesktop Secret Service, `oo7` 0.7.3. **Now: the account's database**, in a folder only the account can enter, because the e-reader has no Secret Service | interface yes | organization decision; async, so wrapped | blocking `zbus` |
 | App to service | JSON lines on a Unix socket, `SO_PEERCRED` | yes | same as our assistant service | D-Bus |
 | Start | with the session (`/etc/glassine/sway.d`): what waits has to arrive without the app being opened | yes | no systemd | session D-Bus activation |
 | App UI | our `glassine-ui` with cairo on Wayland | yes | e-ink aware | GTK 4 |
-| Sandboxing | Landlock (`landlock` 0.4.8) and seccomp with `libseccomp`, a C library that knows 32-bit ARM (`seccompiler` doesn't). Both are needed. From ABI 9 Landlock also refuses the session's sockets; the service won't start without that | no | P8 | `bubblewrap`, which is in the images |
+| Sandboxing | Landlock (`landlock` 0.4.8) and seccomp with `libseccomp`, a C library that knows 32-bit ARM (`seccompiler` doesn't). Both are needed, and the process won't run without either. The filter keeps it from the session's sockets; Landlock does so too from ABI 9 | no | P8 | `bubblewrap`, which is in the images |
 | Packaging | Alpine `apk` for three architectures | yes | | – |
 
 Not taken: `iroh` 1.7.0. It would replace connections and discovery, but not linking, outbox or
