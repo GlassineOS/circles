@@ -262,7 +262,7 @@ impl Attempt {
                 if self.shown.as_ref() != Some(&p.name) {
                     return Err("another name than before".into());
                 }
-                if p.key == self.me.key || p.key == [0; 32] {
+                if p.key == self.me.key || !crate::channel::shares(&p.key) {
                     return Err("not another account's key".into());
                 }
                 self.peer = Some(p);

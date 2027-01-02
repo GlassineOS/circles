@@ -8,6 +8,7 @@ mod near;
 mod node;
 mod notify;
 mod outside;
+mod queue;
 mod sandbox;
 mod ui;
 mod wire;

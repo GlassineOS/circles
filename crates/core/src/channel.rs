@@ -5,6 +5,7 @@
 
 use crate::{err, random, Ends, Keys, Res};
 use hmac::{Hmac, Mac};
+use std::sync::Arc;
 
 const KK: &str = "Noise_KK_25519_ChaChaPoly_BLAKE2s";
 pub const LINKS: usize = 96;
@@ -20,6 +21,12 @@ fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let mut m = Hmac::<sha2::Sha256>::new_from_slice(key).expect("any length is a key");
     parts.iter().for_each(|p| m.update(p));
     m.finalize().into_bytes().into()
+}
+
+/// False for a point of low order: with such a key every exchange gives zeros, so it proves nothing.
+/// Which private key is used for the question makes no difference.
+pub fn shares(key: &[u8; 32]) -> bool {
+    x25519_dalek::StaticSecret::from(random::<32>()).diffie_hellman(&(*key).into()).was_contributory()
 }
 
 /// By this secret `seeker` recognises `announcer`. Both work it out from the account keys, so it is
@@ -120,7 +127,7 @@ impl Opening {
     /// Message 4 is there.
     pub fn done(mut self, reply: &[u8; REPLY]) -> Res<Channel> {
         self.0.read_message(reply, &mut [0; 64]).map_err(err)?;
-        Ok(Channel(self.0.into_stateless_transport_mode().map_err(err)?))
+        Channel::new(self.0)
     }
 }
 
@@ -130,7 +137,7 @@ pub fn reply(me: &Keys, peer: &[u8; 32], o: &[u8; OPENING], c: &[u8; 32], n: &[u
     k.read_message(&o[8..], &mut [0; 64]).map_err(err)?;
     let mut r = vec![0; REPLY];
     k.write_message(&[], &mut r).map_err(err)?;
-    Ok((Channel(k.into_stateless_transport_mode().map_err(err)?), r))
+    Ok((Channel::new(k)?, r))
 }
 
 /// The same work for an opening that fits no link.
@@ -138,21 +145,44 @@ pub fn nobodys_reply(o: &[u8; OPENING], c: &[u8; 32], n: &[u8; 16]) {
     let _ = reply(&Keys::new(), &Keys::new().public, o, c, n);
 }
 
-/// What was agreed. Each direction counts its own frames from 0, so one thread can write while
-/// another reads.
-pub struct Channel(snow::StatelessTransportState);
+/// What was agreed, in two halves, so that one thread can write while another reads. Each half counts
+/// its own frames from 0. Nobody else can: two frames with one number would give both away.
+pub struct Channel {
+    pub ours: Ours,
+    pub theirs: Theirs,
+}
+pub struct Ours(Arc<snow::StatelessTransportState>, u64);
+pub struct Theirs(Arc<snow::StatelessTransportState>, u64);
 
 pub const FRAME: usize = 65_535;
 
+fn step(n: &mut u64) -> Res<u64> {
+    let i = *n;
+    *n = i.checked_add(1).ok_or("too many frames")?;
+    Ok(i)
+}
+
 impl Channel {
-    pub fn seal(&self, i: u64, m: &[u8]) -> Res<Vec<u8>> {
+    fn new(h: snow::HandshakeState) -> Res<Channel> {
+        let t = Arc::new(h.into_stateless_transport_mode().map_err(err)?);
+        Ok(Channel { ours: Ours(t.clone(), 0), theirs: Theirs(t, 0) })
+    }
+}
+
+impl Ours {
+    /// The number is used up even if this fails.
+    pub fn seal(&mut self, m: &[u8]) -> Res<Vec<u8>> {
         let mut o = vec![0; m.len() + 16];
-        self.0.write_message(i, m, &mut o).map_err(err)?;
+        self.0.write_message(step(&mut self.1)?, m, &mut o).map_err(err)?;
         Ok(o)
     }
-    pub fn open(&self, i: u64, b: &[u8]) -> Res<Vec<u8>> {
+}
+
+impl Theirs {
+    /// An error ends the conversation: after it, nothing fits any more.
+    pub fn open(&mut self, b: &[u8]) -> Res<Vec<u8>> {
         let mut o = vec![0; b.len()];
-        let l = self.0.read_message(i, b, &mut o).map_err(err)?;
+        let l = self.0.read_message(step(&mut self.1)?, b, &mut o).map_err(err)?;
         o.truncate(l);
         Ok(o)
     }
@@ -197,12 +227,14 @@ mod tests {
         assert_eq!(opened_by(&m3, &[s], &random(), &n, &AT), None, "played back to another question");
         assert!(reply(&b, &x.public, &m3, &c, &n).is_err());
         assert!(reply(&b, &a.public, &m3, &random(), &n).is_err());
-        let (cb, m4) = reply(&b, &a.public, &m3, &c, &n).unwrap();
-        let ca = o.done(&m4.try_into().unwrap()).unwrap();
-        let f = ca.seal(0, b"hello").unwrap();
-        assert_eq!(cb.open(0, &f).unwrap(), b"hello");
-        assert!(cb.open(1, &f).is_err(), "repeated");
-        assert!(ca.open(0, &f).is_err(), "thrown back");
+        let (mut cb, m4) = reply(&b, &a.public, &m3, &c, &n).unwrap();
+        let mut ca = o.done(&m4.try_into().unwrap()).unwrap();
+        let (f, g) = (ca.ours.seal(b"hello").unwrap(), ca.ours.seal(b"hello").unwrap());
+        assert_ne!(f, g, "each frame has a number of its own");
+        assert_eq!(cb.theirs.open(&f).unwrap(), b"hello");
+        assert_eq!(cb.theirs.open(&g).unwrap(), b"hello");
+        assert!(cb.theirs.open(&f).is_err(), "repeated");
+        assert!(ca.theirs.open(&f).is_err(), "thrown back");
     }
 
     #[test]

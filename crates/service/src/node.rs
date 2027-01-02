@@ -3,7 +3,8 @@
 //! bytes this reads only a question of 32 and an opening of 56.
 
 use crate::near::{ends, fingerprint, near, slept};
-use crate::wire::{fixed, get, put};
+use crate::queue::Queue;
+use crate::wire::{fixed, get};
 use crate::{outside, Ev};
 use circles_core::channel::{self, Channel, Opening, Secret, ANSWER, FRAME, OPENING, REPLY};
 use circles_core::store::Store;
@@ -14,7 +15,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::process::Child;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -265,10 +266,10 @@ impl Node {
             return Ok(());
         };
         let k = &links[i];
-        let (chan, r) = channel::reply(&self.keys, &k.key, &o, &c, &n)?;
+        let (mut chan, r) = channel::reply(&self.keys, &k.key, &o, &c, &n)?;
         s.write_all(&r).map_err(err)?;
         // Its first frame proves that this isn't a repeat. Before that it keeps nobody out.
-        let hello = chan.open(0, &get(&mut s, FRAME)?)?;
+        let hello = chan.theirs.open(&get(&mut s, FRAME)?)?;
         self.leave(ip);
         // When both connect at once, the connection of the lower key's owner stays. Its owner refuses
         // the other one; the other side waits for that, and then answers.
@@ -498,38 +499,26 @@ impl Node {
 
     // ---- talking ----
 
-    /// One conversation. A thread of its own writes, so that this side goes on reading however much
-    /// it has to say. `hello`: the other side connected, and this was its first frame.
+    /// One conversation. `hello`: the other side connected, and this was its first frame.
     fn converse(&self, k: &Known, s: TcpStream, chan: Channel, hello: Option<Vec<u8>>) -> Res<()> {
         s.set_nodelay(true).map_err(err)?;
         s.set_read_timeout(Some(QUIET)).map_err(err)?;
         s.set_write_timeout(Some(QUIET)).map_err(err)?;
-        let chan = Arc::new(chan);
-        let (tx, rx) = channel::<Vec<u8>>();
-        let (c, mut w) = (chan.clone(), s.try_clone().map_err(err)?);
-        let writer = std::thread::spawn(move || -> Res<()> {
-            let r = rx.iter().enumerate().try_for_each(|(i, f)| put(&mut w, &c.seal(i as u64, &f)?));
-            if r.is_err() {
-                let _ = w.shutdown(Shutdown::Both);
-            }
-            r
-        });
+        let Channel { mut ours, mut theirs } = chan;
+        let queue = Queue::new(s.try_clone().map_err(err)?, move |m| ours.seal(m));
         let r = (|| -> Res<()> {
             let mut s = &s;
-            let send =
-                |v: Vec<Vec<u8>>| v.into_iter().try_for_each(|f| tx.send(f).map_err(|_| "can't write".to_string()));
             let (mut t, out) = Talk::new(&self.store(), k.id, hello.is_none())?;
-            send(out)?;
-            let (mut i, mut first, mut told) = (0, hello, Instant::now());
+            queue.send(out)?;
+            let (mut first, mut told) = (hello, Instant::now());
             while !t.over() {
                 let f = match first.take() {
                     Some(f) => f,
-                    None => chan.open(i, &get(&mut s, FRAME)?)?,
+                    None => theirs.open(&get(&mut s, FRAME)?)?,
                 };
-                i += 1;
                 let met = t.met();
                 let out = t.read(&self.store(), &f)?;
-                send(out)?;
+                queue.send(out)?;
                 for (cap, asked) in t.news.drain(..) {
                     let _ = self.ev.send(Ev::Arrived(k.id, cap, asked));
                 }
@@ -545,11 +534,10 @@ impl Node {
             }
             Ok(())
         })();
-        drop(tx);
         if r.is_err() {
             let _ = s.shutdown(Shutdown::Both);
         }
-        let w = writer.join().map_err(|_| "the writer failed".to_string())?;
+        let w = queue.end();
         self.changed();
         r.and(w)
     }

@@ -2,7 +2,7 @@
 
 A throwaway program in Rust tried the protocol of [protocol.md](protocol.md) on 2026-12-31 and
 2027-01-01. It isn't published and isn't a start for the real one. Three versions followed the
-outside AI reviews. Section 11 of the protocol lists where it differs.
+outside AI reviews. The last section here lists where it differs.
 
 "Emulated" means that ARM programs ran in an emulator on a PC.
 
@@ -54,3 +54,15 @@ a release.
 - Whether a real and a made-up opening can be told apart by time.
 - People tapping the pictures. [`trial/index.html`](../trial/index.html) is a page to try that.
 - Security. The tests try the attacks we thought of.
+
+## Where it differed from the protocol
+
+| Section | Prototype |
+|---|---|
+| 3 | no strict decoding, byte arrays as lists of numbers, `chunk` says `offset` for `from` |
+| 4.3 | no list to choose from: it takes the expected name and says no to others |
+| 4.5, 4.6 | a script taps; no rings; the link is stored right after the pictures, and its 5 minutes start with the next program |
+| 5.1, 5.3 | 4-second turns, a retry every second, no longer pauses, no limit of 32 asked, no limit for one address |
+| 6.3 | no `later`, `about`, `ring` or version check |
+| 8.1 | no end of a message |
+| – | the lockdown's filter is written by hand; the real one uses `libseccomp` |
