@@ -94,7 +94,7 @@ relay between two networks with the same address range; who talks when; quantum 
 7. **People.** Is "tap seven in order in a grid of 16, or say that one is missing" as good as we
    claim, or is there a better known way? (4.5)
 8. **Linked accounts are parsed in the process that has the keys** (decoder in `cbor.rs`, Rust without
-   `unsafe`, limits before allocation). Acceptable?
+   `unsafe`, limits on sizes, depth and number of values). Acceptable?
 
 A ninth, if you have time left: [helper.md](helper.md) is a design for messages that a third device
 carries, sealed each by itself with Olm's first message. It isn't built. A word on whether the idea
@@ -121,6 +121,11 @@ Found in our own reading, and left for your judgement:
 Found while this page was written, and fixed: linking refused an account key of zeros but not the
 other points of low order. The link never worked, since recognition refuses such keys, but it was
 stored for up to 5 minutes.
+
+Found on 2027-01-02 while an AI review was checked against the code, and fixed: a linked account could ask for
+the same waiting message thousands of times without reading the answers, and the service kept them
+all in memory, up to 2.5 GB. From that review itself: a limit on the number of values in a message,
+and frame numbers that only the channel counts.
 
 ## What the tests show
 

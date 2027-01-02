@@ -74,7 +74,7 @@ is an array of two: its kind as a text string, and a map with text keys. Fixed-s
 byte strings.
 
 A receiver MUST refuse: indefinite lengths, tags, floating point, a key twice, more than 5 levels,
-trailing bytes, a missing key, a value of another type or size. It MUST ignore a key it doesn't
+more than 4096 values (keys count), trailing bytes, a missing key, a value of another type or size. It MUST ignore a key it doesn't
 know. An unknown kind is ignored.
 
 **Messages of linking** have a fixed layout and size each (section 4.3), and no CBOR.
@@ -305,6 +305,10 @@ transport message of at most 65535 bytes.
 **A side MUST go on reading while it writes.** Otherwise two sides that both have much to send
 wait for each other for ever. A side that waits for bytes, or can't get rid of its own, for 10
 seconds *(guess)* ends the conversation.
+
+**What waits to be written MUST have a limit.** An account could otherwise ask for the same bytes again
+and again without reading them, and fill the memory. More than 4 MiB *(guess)* ends the conversation.
+An honest side asks for the next piece only when it has the last one (8.2), and stays far below.
 
 ### 6.2 Order
 

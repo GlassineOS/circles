@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The part of CBOR a conversation uses (section 3): deterministic encoding, and a decoder that
-//! refuses everything else. It allocates no more than the bytes it was given can fill.
+//! refuses everything else. A false length allocates nothing, and the number of values has a limit,
+//! because a value of one byte takes 32 in memory and more.
 
 use crate::Res;
 
 const DEEPEST: u32 = 5;
+/// Keys count too. The most that version 1 needs is about 2000, for the ids of `outstanding`.
+const MOST_VALUES: u32 = 4096;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -75,7 +78,7 @@ impl Value {
     }
 
     pub fn read(b: &[u8]) -> Res<Value> {
-        let mut r = Reader { b };
+        let mut r = Reader { b, left: MOST_VALUES };
         let v = r.value(0)?;
         if r.b.is_empty() {
             Ok(v)
@@ -125,6 +128,8 @@ impl Value {
 
 struct Reader<'a> {
     b: &'a [u8],
+    /// how many values may still come
+    left: u32,
 }
 
 impl<'a> Reader<'a> {
@@ -156,7 +161,13 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "not UTF-8".into())
     }
 
+    fn one_more(&mut self) -> Res<()> {
+        self.left = self.left.checked_sub(1).ok_or("too many values")?;
+        Ok(())
+    }
+
     fn value(&mut self, depth: u32) -> Res<Value> {
+        self.one_more()?;
         let first = self.take(1)?[0];
         let (major, info) = (first >> 5, first & 31);
         if major == 7 {
@@ -180,6 +191,7 @@ impl<'a> Reader<'a> {
             5 if n <= self.b.len() as u64 / 2 => {
                 let mut m: Vec<(String, Value)> = vec![];
                 for _ in 0..n {
+                    self.one_more()?;
                     let first = self.take(1)?[0];
                     if first >> 5 != 3 {
                         return Err("a key that isn't text".into());
@@ -262,6 +274,18 @@ mod tests {
             assert!(Value::read(b).is_err(), "{why}");
         }
         assert!(Value::read(&[0x81, 0x81, 0x81, 0x81, 0x81, 0x00]).is_ok());
+    }
+
+    #[test]
+    fn the_number_of_values_has_a_limit() {
+        let list = |n: usize, one: &[u8]| [&[0x99, (n >> 8) as u8, n as u8], &one.repeat(n)[..]].concat();
+        let most = MOST_VALUES as usize;
+        assert!(Value::read(&list(most - 1, &[0xf6])).is_ok());
+        assert!(Value::read(&list(most, &[0xf6])).is_err());
+        assert!(Value::read(&list(most / 2, &[0x81, 0xf6])).is_err(), "inside others");
+        assert!(Value::read(&list(most / 3 + 1, &[0xa1, 0x61, b'a', 0xf6])).is_err(), "keys count");
+        let ids = Array((0..2000).map(|_| Bytes(vec![7; 16])).collect());
+        assert!(open(&message("outstanding", vec![("ids", ids), ("last", Bool(true))])).is_ok());
     }
 
     #[test]
