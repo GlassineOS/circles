@@ -123,9 +123,10 @@ answer has ended without a meeting, **Then** she reads that Clara wasn't told.
   the kind's id and version, its name, the wording "Propose …", and its fields. Only declarations
   installed with the system count, as in FR-011. A tool without this addition can't be proposed.
   Switching off the Wi-Fi, for example, has none.
-- **FR-202**: A field is one of: text, a day, a moment, a number, yes or no, or one of a fixed list.
-  Each has a name, a limit, and whether it has to be filled in. Circles makes the form from it.
-  Text is one line, without control characters or characters that change the direction of text.
+- **FR-202**: A field is one of: text, a day, a moment, a day or a moment (an event can last all day
+  or start at a time), a number, yes or no, or one of a fixed list. Each has a name, a limit, and
+  whether it has to be filled in. Circles makes the form from it. Text is one line, without control
+  characters or characters that change the direction of text.
 - **FR-203**: Only actions can be proposed. Nobody can ask for information with this, such as when
   Lena is free.
 - **FR-204**: A kind is off for every link at first, also for "Me" (FR-013). It is listed, switched
